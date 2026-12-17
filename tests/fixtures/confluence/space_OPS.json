@@ -1,0 +1,11 @@
+{
+  "id": "491538",
+  "key": "OPS",
+  "name": "DevOps-Platform",
+  "homepageId": "810003",
+  "description": {
+    "plain": {
+      "value": "Deployment runbooks and platform operations for the DevOps guild."
+    }
+  }
+}

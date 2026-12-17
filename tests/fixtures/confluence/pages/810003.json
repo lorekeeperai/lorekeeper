@@ -1,0 +1,18 @@
+{
+  "id": "810003",
+  "status": "current",
+  "title": "DevOps runbook index",
+  "spaceId": "491538",
+  "parentId": null,
+  "parentType": null,
+  "position": 1,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-28T09:10:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Runbook index\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"The index of platform runbooks. Deploy checklists hang under this page.\"}]}]}"
+    }
+  }
+}

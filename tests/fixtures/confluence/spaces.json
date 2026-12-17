@@ -1,0 +1,30 @@
+[
+  {
+    "id": "491536",
+    "key": "ENG",
+    "name": "Engineering",
+    "type": "global",
+    "status": "current"
+  },
+  {
+    "id": "491537",
+    "key": "ARCH",
+    "name": "Architecture",
+    "type": "global",
+    "status": "current"
+  },
+  {
+    "id": "491538",
+    "key": "OPS",
+    "name": "DevOps-Platform",
+    "type": "global",
+    "status": "current"
+  },
+  {
+    "id": "491539",
+    "key": "PROD",
+    "name": "Product",
+    "type": "global",
+    "status": "current"
+  }
+]

@@ -1,0 +1,32 @@
+# Local configuration and secrets
+lorekeeper.toml
+.env
+.env.*
+.envrc
+*.pem
+*.key
+credentials.json
+
+# Clone cache written by `lorekeeper ingest` (clone_cache_dir, default ./cache/repos)
+cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

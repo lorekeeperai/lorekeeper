@@ -1,0 +1,18 @@
+{
+  "id": "655565",
+  "status": "current",
+  "title": "Standards - Python services",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 1,
+  "version": {
+    "number": 11,
+    "createdAt": "2026-07-02T16:20:55.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Service layout\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Every Python service keeps its HTTP layer in an api/ package, business logic in services/, and persistence in repositories/. A module that mixes two of those layers is split before review, not after; reviewers are asked to reject the diff rather than negotiate the boundary in comments.\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Configuration is environment-first. A default that would let a service start against production data does not exist; the absence of configuration is a refusal to boot, and that refusal is the feature.\"}]}, {\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Error handling\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Exceptions crossing a service boundary are translated once, at the boundary. Internal exception types never appear in a response body.\"}]}, {\"type\": \"orderedList\", \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Catch at the edge, translate to the error contract.\"}]}]}, {\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Log with the request id, never with the payload.\"}]}]}, {\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Return the contract shape, with isError set.\"}]}]}]}, {\"type\": \"heading\", \"attrs\": {\"level\": 3}, \"content\": [{\"type\": \"text\", \"text\": \"Retries\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Outbound calls retry twice with jitter; anything more is an incident response decision, not a default. Idempotency keys are mandatory on writes that retry.\"}]}, {\"type\": \"heading\", \"attrs\": {\"level\": 4}, \"content\": [{\"type\": \"text\", \"text\": \"Backoff parameters\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Base 200ms, factor 2, cap 2s. These live in one module per service.\"}]}, {\"type\": \"codeBlock\", \"attrs\": {\"language\": \"python\"}, \"content\": [{\"type\": \"text\", \"text\": \"RETRY = Retry(total=2, backoff_factor=0.2, backoff_max=2.0)\"}]}]}"
+    }
+  }
+}

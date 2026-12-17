@@ -1,0 +1,18 @@
+{
+  "id": "800001",
+  "status": "current",
+  "title": "Integrating with pay-svc",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 4,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-24T09:12:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"How to call it\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"The service is \"}, {\"type\": \"text\", \"text\": \"pay-svc\", \"marks\": [{\"type\": \"code\"}]}, {\"type\": \"text\", \"text\": \". Take the \"}, {\"type\": \"text\", \"text\": \"base URL\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"http://pay-svc.internal/orders\"}}]}, {\"type\": \"text\", \"text\": \" from config rather than hard-coding it, follow \"}, {\"type\": \"text\", \"text\": \"the ticket\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/browse/LK-99\"}}]}, {\"type\": \"text\", \"text\": \" for the rollout window, and read \"}, {\"type\": \"text\", \"text\": \"help\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://www.atlassian.com/software\"}}]}, {\"type\": \"text\", \"text\": \" if the gateway rejects a request.\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"An order list comes back from \"}, {\"type\": \"text\", \"text\": \"GET /orders\", \"marks\": [{\"type\": \"code\"}]}, {\"type\": \"text\", \"text\": \", and the rules it applies live in \"}, {\"type\": \"text\", \"text\": \"billing.core.RefundPolicy\", \"marks\": [{\"type\": \"code\"}]}, {\"type\": \"text\", \"text\": \".\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"The refund read is documented as \"}, {\"type\": \"text\", \"text\": \"GET /refunds\", \"marks\": [{\"type\": \"code\"}]}, {\"type\": \"text\", \"text\": \", which the service does not expose yet.\"}]}]}"
+    }
+  }
+}

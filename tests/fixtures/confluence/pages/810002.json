@@ -1,0 +1,18 @@
+{
+  "id": "810002",
+  "status": "current",
+  "title": "Orphaned retro notes",
+  "spaceId": "491536",
+  "parentId": "700001",
+  "parentType": "page",
+  "position": 1,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-28T09:05:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Retro notes\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Notes filed under a weekly sync that the selectors exclude. The page itself is selected, its parent is not - which is exactly what an orphan is.\"}]}]}"
+    }
+  }
+}

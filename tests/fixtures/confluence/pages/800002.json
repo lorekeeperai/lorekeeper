@@ -1,0 +1,18 @@
+{
+  "id": "800002",
+  "status": "current",
+  "title": "Payments runbook",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 5,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-24T11:30:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"When payments fail\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Page the on-call engineer first. The payments service owns the retry queue, and a queue that stopped draining is the usual cause of a duplicate charge.\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"If the queue is empty, read the gateway status page before escalating. Nothing in this runbook is safe to run twice.\"}]}]}"
+    }
+  }
+}

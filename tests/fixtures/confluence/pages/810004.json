@@ -1,0 +1,18 @@
+{
+  "id": "810004",
+  "status": "current",
+  "title": "Legacy deploy checklist",
+  "spaceId": "491538",
+  "parentId": "810003",
+  "parentType": "page",
+  "position": 1,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-28T09:15:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Checklist\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"The pre-pipeline deploy checklist. Kept for the audit trail; the probe deletes this page between two ingests to exercise the tombstone leg.\"}]}]}"
+    }
+  }
+}

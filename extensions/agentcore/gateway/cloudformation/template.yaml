@@ -1,0 +1,400 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Lorekeeper MCP server on Amazon Bedrock AgentCore (extensions/agentcore/gateway):
+  a Runtime hosting the ARM64 container, a Gateway that agents call over streamable-HTTP
+  (SigV4 by default), the MCP-server target binding the two, and their IAM roles. One stack,
+  re-runnable - a new ImageUri is a parameter change and the DEFAULT endpoint follows it.
+
+# AgentCore exists only in the commercial partition, so ARNs are spelled arn:aws: throughout
+# (the hand-encoded Runtime endpoint below has to be, and the rest match it).
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: >-
+      ECR image the Runtime pulls, e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com/lorekeeper-agentcore-gateway:abc1234.
+      The repository must be in this account and region; the deploy CLI creates and fills it.
+    MinLength: 1
+    MaxLength: 1024
+    AllowedPattern: ^([0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com(\.cn)?|public\.ecr\.aws)/[a-z0-9][a-z0-9._/-]*(:[^:@]{1,300})?(@.+)?$
+    ConstraintDescription: an ECR image URI (registry/repository[:tag][@digest])
+  RuntimeName:
+    Type: String
+    Description: >-
+      AgentCore Runtime name. Letters, digits and underscores only (no hyphens). Changing it
+      replaces the Runtime - see the comment on the Runtime resource.
+    Default: lorekeeper_mcp
+    AllowedPattern: ^[a-zA-Z][a-zA-Z0-9_]{0,47}$
+    ConstraintDescription: must match [a-zA-Z][a-zA-Z0-9_]{0,47}
+  GatewayName:
+    Type: String
+    Description: AgentCore Gateway name (letters, digits, single hyphens).
+    Default: lorekeeper-gateway
+    AllowedPattern: ^([0-9a-zA-Z][-]?){1,48}$
+    ConstraintDescription: must match ([0-9a-zA-Z][-]?){1,48}
+  TargetName:
+    Type: String
+    Description: Name of the MCP-server target inside the Gateway.
+    Default: lorekeeper-mcp
+    AllowedPattern: ^([0-9a-zA-Z][-]?){1,100}$
+    ConstraintDescription: must match ([0-9a-zA-Z][-]?){1,100}
+  KbBucket:
+    Type: String
+    Description: S3 bucket holding the knowledge bases (LOREKEEPER_S3_KB_BUCKET). Read-only from the Runtime.
+    MinLength: 3
+    MaxLength: 63
+    AllowedPattern: ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$
+    ConstraintDescription: an S3 bucket name
+  VectorBucket:
+    Type: String
+    Description: >-
+      S3 Vectors bucket holding the component index (LOREKEEPER_S3_VECTOR_BUCKET). Leave empty
+      to serve without semantic search; search_components then degrades to substring matching.
+    Default: ""
+    AllowedPattern: ^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$
+    ConstraintDescription: an S3 Vectors bucket name, or empty
+  VectorIndexName:
+    Type: String
+    Description: Vector index inside VectorBucket (LOREKEEPER_VECTOR_INDEX_NAME).
+    Default: components
+    MinLength: 1
+  EmbeddingModelId:
+    Type: String
+    Description: >-
+      Bedrock embedding model or inference profile (LOREKEEPER_MODELS__EMBEDDING__ID). Must match
+      the model the corpus was embedded with - the embedding pin is checked at boot.
+    Default: global.cohere.embed-v4:0
+    MinLength: 1
+  EmbeddingDimension:
+    Type: String
+    Description: Vector width of EmbeddingModelId (LOREKEEPER_MODELS__EMBEDDING__DIMENSION). A string because it is passed as an environment variable.
+    Default: "1536"
+    AllowedPattern: ^[1-9][0-9]{0,4}$
+    ConstraintDescription: a positive integer
+  InboundAuthMode:
+    Type: String
+    Description: >-
+      How callers authenticate to the Gateway. AWS_IAM (default) means SigV4 with the caller's own
+      credentials and bedrock-agentcore:InvokeGateway on the gateway ARN; NONE is an open endpoint
+      (Security Hub BedrockAgentCore.2); CUSTOM_JWT validates bearer tokens against JwtDiscoveryUrl.
+    Default: AWS_IAM
+    AllowedValues: [AWS_IAM, NONE, CUSTOM_JWT]
+  JwtDiscoveryUrl:
+    Type: String
+    Description: OIDC discovery URL (ending in /.well-known/openid-configuration). Required when InboundAuthMode is CUSTOM_JWT, ignored otherwise.
+    Default: ""
+    AllowedPattern: ^$|^https://.+/\.well-known/openid-configuration$
+    ConstraintDescription: empty, or an https URL ending in /.well-known/openid-configuration
+  JwtAllowedClients:
+    Type: CommaDelimitedList
+    Description: Client ids a JWT may carry (CUSTOM_JWT only). Empty means no client-id check; at least one of JwtAllowedClients / JwtAllowedAudience must be set for CUSTOM_JWT.
+    Default: ""
+  JwtAllowedAudience:
+    Type: CommaDelimitedList
+    Description: Audiences a JWT may carry (CUSTOM_JWT only). Empty means no audience check.
+    Default: ""
+  SearchType:
+    Type: String
+    Description: SEMANTIC enables the Gateway's semantic tool search (x_amz_bedrock_agentcore_search); NONE omits it.
+    Default: SEMANTIC
+    AllowedValues: [SEMANTIC, NONE]
+  LogLevel:
+    Type: String
+    Description: Python logging level for the server process (LOREKEEPER_LOG_LEVEL).
+    Default: INFO
+    AllowedValues: [DEBUG, INFO, WARNING, ERROR, CRITICAL]
+
+Rules:
+  # Fails at change-set time instead of half-way through a deploy with an opaque API error.
+  CustomJwtNeedsADiscoveryUrl:
+    RuleCondition: !Equals [!Ref InboundAuthMode, CUSTOM_JWT]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref JwtDiscoveryUrl, ""]]
+        AssertDescription: InboundAuthMode CUSTOM_JWT requires JwtDiscoveryUrl.
+
+Conditions:
+  UseJwt: !Equals [!Ref InboundAuthMode, CUSTOM_JWT]
+  SemanticSearch: !Equals [!Ref SearchType, SEMANTIC]
+  HasVectorBucket: !Not [!Equals [!Ref VectorBucket, ""]]
+  # An empty CommaDelimitedList joins to "". The API rejects an empty AllowedClients /
+  # AllowedAudience list (minItems 1), so each list is only sent when it has members.
+  HasJwtAllowedClients: !Not [!Equals [!Join ["", !Ref JwtAllowedClients], ""]]
+  HasJwtAllowedAudience: !Not [!Equals [!Join ["", !Ref JwtAllowedAudience], ""]]
+
+Resources:
+  # ---------------------------------------------------------------------------------------------
+  # Runtime execution role: what the container may do. The documented AgentCore Runtime set
+  # (pull the image, write logs/traces/metrics, mint workload tokens) plus exactly the calls
+  # Lorekeeper's SERVE path makes - S3Storage: list_objects_v2 + get_object on the KB bucket;
+  # S3VectorsClient.query: query_vectors on the index; EmbeddingGenerator: invoke_model. Nothing
+  # from the ingest path (put_object, put_vectors, create_index ...) is granted.
+  # Roles are unnamed so a deploy needs CAPABILITY_IAM, not CAPABILITY_NAMED_IAM.
+  # ---------------------------------------------------------------------------------------------
+  RuntimeExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: !Sub Execution role of the Lorekeeper AgentCore Runtime (stack ${AWS::StackName})
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AgentCoreRuntimeAssumesRole
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: AgentCoreRuntimePlatform
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ECRImageAccess
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+              - Sid: ECRTokenAccess
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: LogGroups
+                Effect: Allow
+                Action:
+                  - logs:DescribeLogStreams
+                  - logs:CreateLogGroup
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*
+              - Sid: LogGroupResourcePolicy
+                Effect: Allow
+                Action: logs:PutResourcePolicy
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${RuntimeName}-*
+              - Sid: DescribeLogGroups
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*
+              - Sid: LogStreams
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*
+              - Sid: XRayTraces
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                  - xray:GetSamplingRules
+                  - xray:GetSamplingTargets
+                Resource: "*"
+              - Sid: CloudWatchMetrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: bedrock-agentcore
+              - Sid: WorkloadIdentity
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetWorkloadAccessToken
+                  - bedrock-agentcore:GetWorkloadAccessTokenForJWT
+                  - bedrock-agentcore:GetWorkloadAccessTokenForUserId
+                Resource:
+                  - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default
+                  - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/${RuntimeName}-*
+        - PolicyName: LorekeeperServe
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # S3Storage: list_objects_v2 (paginated) needs ListBucket on the bucket ...
+              - Sid: KnowledgeBaseList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${KbBucket}
+              # ... and get_object needs GetObject on the objects.
+              - Sid: KnowledgeBaseRead
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${KbBucket}/*
+              # S3VectorsClient.query -> QueryVectors, the only S3 Vectors call the server makes
+              # (get_index/put/list/delete belong to ingest). Granted only when a vector bucket is
+              # named; the statement disappears from the policy otherwise.
+              - !If
+                - HasVectorBucket
+                # QueryVectors with returnMetadata/returnDistance (what S3VectorsClient.query
+                # asks for) is authorized as QueryVectors AND GetVectors; the first live smoke
+                # of the hosted server failed on the missing GetVectors.
+                - Sid: VectorIndexQuery
+                  Effect: Allow
+                  Action:
+                    - s3vectors:QueryVectors
+                    - s3vectors:GetVectors
+                  Resource:
+                    - !Sub arn:aws:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${VectorBucket}
+                    - !Sub arn:aws:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${VectorBucket}/index/*
+                - !Ref AWS::NoValue
+              # EmbeddingGenerator -> bedrock-runtime InvokeModel for the query embedding. A
+              # global. inference profile lives in this account but fans out to foundation models
+              # in other regions, hence the wildcard region on foundation-model.
+              - Sid: EmbeddingModelInvoke
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - arn:aws:bedrock:*::foundation-model/*
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+
+  # ---------------------------------------------------------------------------------------------
+  # Gateway service role: the identity the Gateway signs outbound calls with (GATEWAY_IAM_ROLE).
+  # Its only permission is to invoke this stack's Runtime, so the Runtime's default IAM inbound
+  # needs no other principal.
+  # ---------------------------------------------------------------------------------------------
+  GatewayServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: !Sub Service role of the Lorekeeper AgentCore Gateway (stack ${AWS::StackName})
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AgentCoreGatewayAssumesRole
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: InvokeLorekeeperRuntime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeRuntime
+                Effect: Allow
+                Action: bedrock-agentcore:InvokeAgentRuntime
+                Resource:
+                  - !GetAtt Runtime.AgentRuntimeArn
+                  - !Sub ${Runtime.AgentRuntimeArn}/runtime-endpoint/*
+
+  # ---------------------------------------------------------------------------------------------
+  # The Runtime: the container from ImageUri, serving stateless streamable-HTTP MCP on
+  # 0.0.0.0:8000/mcp. A new ImageUri is an in-place update: CloudFormation calls
+  # UpdateAgentRuntime, the Runtime mints a new version and the DEFAULT endpoint follows it.
+  # AgentRuntimeName is create-only ("Update requires: Replacement"): renaming builds a NEW
+  # runtime with a new id, and the gateway target is re-pointed at it by the same update.
+  # No AuthorizerConfiguration: inbound stays IAM SigV4, and the only caller is the Gateway's
+  # service role above. Store settings arrive as environment variables (LorekeeperConfig reads
+  # LOREKEEPER_*); LOREKEEPER_CONFIG points at a file that does not exist so no lorekeeper.toml
+  # in the image or working directory can shadow them.
+  # ---------------------------------------------------------------------------------------------
+  Runtime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: !Ref RuntimeName
+      Description: !Sub Lorekeeper MCP server - code knowledge graph over many repositories (stack ${AWS::StackName})
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Ref ImageUri
+      RoleArn: !GetAtt RuntimeExecutionRole.Arn
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      ProtocolConfiguration: MCP
+      EnvironmentVariables:
+        LOREKEEPER_AWS_REGION: !Ref AWS::Region
+        LOREKEEPER_S3_KB_BUCKET: !Ref KbBucket
+        # Always set. LorekeeperConfig.s3_vector_bucket is Optional[str] and every consumer
+        # tests it for truthiness, so "" (no vector bucket) is read as unset - verified against
+        # lorekeeper/models/config.py; the IAM grant above is what is actually conditional.
+        LOREKEEPER_S3_VECTOR_BUCKET: !Ref VectorBucket
+        LOREKEEPER_VECTOR_INDEX_NAME: !Ref VectorIndexName
+        LOREKEEPER_MODELS__EMBEDDING__ID: !Ref EmbeddingModelId
+        LOREKEEPER_MODELS__EMBEDDING__DIMENSION: !Ref EmbeddingDimension
+        LOREKEEPER_LOG_LEVEL: !Ref LogLevel
+        LOREKEEPER_CONFIG: /nonexistent.toml
+
+  # ---------------------------------------------------------------------------------------------
+  # The Gateway: the one stable URL agents talk to. Inbound auth is the parameter; the JWT block
+  # exists only under CUSTOM_JWT (AuthorizerConfiguration must be absent for AWS_IAM and NONE).
+  # Semantic tool search is on by default and omitted (not set to a "none" value - there is no
+  # such value) when SearchType is NONE.
+  # ---------------------------------------------------------------------------------------------
+  Gateway:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: !Ref GatewayName
+      Description: !Sub Lorekeeper knowledge graph MCP gateway (stack ${AWS::StackName})
+      RoleArn: !GetAtt GatewayServiceRole.Arn
+      AuthorizerType: !Ref InboundAuthMode
+      AuthorizerConfiguration: !If
+        - UseJwt
+        - CustomJWTAuthorizer:
+            DiscoveryUrl: !Ref JwtDiscoveryUrl
+            AllowedClients: !If [HasJwtAllowedClients, !Ref JwtAllowedClients, !Ref AWS::NoValue]
+            AllowedAudience: !If [HasJwtAllowedAudience, !Ref JwtAllowedAudience, !Ref AWS::NoValue]
+        - !Ref AWS::NoValue
+      ProtocolType: MCP
+      ProtocolConfiguration: !If
+        - SemanticSearch
+        - Mcp:
+            SearchType: SEMANTIC
+        - !Ref AWS::NoValue
+
+  # ---------------------------------------------------------------------------------------------
+  # The target binds the Gateway to the Runtime as an MCP server (aggregating: tools/list is one
+  # list), signed with the gateway's own role for service bedrock-agentcore in this region.
+  # The endpoint is the Runtime's invocation URL, whose path carries the URL-ENCODED runtime
+  # ARN. CloudFormation has no encode function, so the ARN is spelled out with ':' -> %3A and
+  # '/' -> %2F by hand; AgentRuntimeId matches [a-zA-Z][a-zA-Z0-9_]{0,99}-[a-zA-Z0-9]{10} and
+  # so contains neither character. The DEFAULT qualifier is the endpoint that tracks the
+  # latest version, which is what makes an image update land without touching the target.
+  # ---------------------------------------------------------------------------------------------
+  GatewayTarget:
+    Type: AWS::BedrockAgentCore::GatewayTarget
+    Properties:
+      GatewayIdentifier: !GetAtt Gateway.GatewayIdentifier
+      Name: !Ref TargetName
+      Description: Lorekeeper MCP server hosted on this stack's AgentCore Runtime
+      TargetConfiguration:
+        Mcp:
+          McpServer:
+            Endpoint: !Sub https://bedrock-agentcore.${AWS::Region}.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3A${AWS::Region}%3A${AWS::AccountId}%3Aruntime%2F${Runtime.AgentRuntimeId}/invocations?qualifier=DEFAULT
+      CredentialProviderConfigurations:
+        - CredentialProviderType: GATEWAY_IAM_ROLE
+          CredentialProvider:
+            IamCredentialProvider:
+              Service: bedrock-agentcore
+              Region: !Ref AWS::Region
+
+Outputs:
+  GatewayUrl:
+    Description: MCP endpoint agents call (through mcp-proxy-for-aws with SigV4 under AWS_IAM).
+    Value: !GetAtt Gateway.GatewayUrl
+  GatewayArn:
+    Description: Gateway ARN - the resource callers need bedrock-agentcore:InvokeGateway on.
+    Value: !GetAtt Gateway.GatewayArn
+  GatewayId:
+    Description: Gateway identifier.
+    Value: !GetAtt Gateway.GatewayIdentifier
+  RuntimeArn:
+    Description: AgentCore Runtime ARN.
+    Value: !GetAtt Runtime.AgentRuntimeArn
+  RuntimeId:
+    Description: AgentCore Runtime id (log group /aws/bedrock-agentcore/runtimes/<id>-DEFAULT).
+    Value: !GetAtt Runtime.AgentRuntimeId
+  RuntimeMcpUrl:
+    Description: The Runtime's own MCP invocation URL - the gateway target's endpoint.
+    Value: !Sub https://bedrock-agentcore.${AWS::Region}.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3A${AWS::Region}%3A${AWS::AccountId}%3Aruntime%2F${Runtime.AgentRuntimeId}/invocations?qualifier=DEFAULT
+  RuntimeExecutionRoleArn:
+    Description: Execution role the container runs as.
+    Value: !GetAtt RuntimeExecutionRole.Arn
+  GatewayServiceRoleArn:
+    Description: Role the Gateway signs Runtime invocations with.
+    Value: !GetAtt GatewayServiceRole.Arn
+  InboundAuthMode:
+    Description: The inbound authorizer the Gateway was deployed with.
+    Value: !Ref InboundAuthMode

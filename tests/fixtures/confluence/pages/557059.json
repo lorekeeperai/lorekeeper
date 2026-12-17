@@ -1,0 +1,18 @@
+{
+  "id": "557059",
+  "status": "current",
+  "title": "Architecture principles",
+  "spaceId": "491537",
+  "parentId": null,
+  "parentType": null,
+  "position": 1,
+  "version": {
+    "number": 2,
+    "createdAt": "2025-11-30T08:15:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Principles\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Services own their data. A second service wanting the same rows gets an API, an event stream, or a replica it does not write to - never a shared table, because shared tables turn every schema change into a cross-team negotiation.\"}]}, {\"type\": \"blockquote\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"The database is an implementation detail; the contract is the API.\"}]}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Synchronous chains longer than two hops are a design smell; prefer an event, or collapse the intermediate service.\"}]}]}"
+    }
+  }
+}

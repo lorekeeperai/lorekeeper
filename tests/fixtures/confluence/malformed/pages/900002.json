@@ -1,0 +1,11 @@
+{
+  "id": "900002",
+  "status": "current",
+  "title": "Malformed - trailing comment",
+  "spaceId": "999000",
+  "parentId": null,
+  "parentType": null,
+  "position": 901,
+  "version": {"number": 1, "createdAt": "2026-08-27T09:00:00.000Z"},
+  "body": {"atlas_doc_format": {"value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Comment page body\"}]}]} // reviewed 2026-08-27"}}
+}

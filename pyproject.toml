@@ -1,0 +1,102 @@
+[project]
+name = "lorekeeper"
+version = "0.1.0"
+description = "Unified knowledge graph from code and operational knowledge, exposed via MCP server"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+dependencies = [
+    "boto3>=1.34.0",
+    "tree-sitter>=0.23.0",
+    "tree-sitter-python>=0.23.0",
+    "tree-sitter-java>=0.23.0",
+    "tree-sitter-kotlin>=1.1.0",
+    "tree-sitter-php>=0.23.0",
+    "tree-sitter-javascript>=0.23.0",
+    "tree-sitter-typescript>=0.23.0",
+    "tree-sitter-json>=0.24",
+    # Terraform / OpenTofu: one HCL grammar covers both dialects; the JSON
+    # variant (.tf.json) rides tree-sitter-json above.
+    "tree-sitter-hcl>=1.2.0",
+    "atlas-doc-parser~=1.0",
+    # The configuration tier reads Kubernetes `env`, compose `environment`
+    # and Helm values, which are list-heavy - and `service_identity`'s indentation
+    # reader skips every list item. A real parser over a hand-rolled one, as was
+    # done for ADF. Used only through the safe loader.
+    "pyyaml>=6.0",
+    "gitpython>=3.1.0",
+    "pydantic>=2.0.0,<3.0.0",
+    "pydantic-settings>=2.0.0,<3.0.0",
+    "click>=8.0.0",
+    "rich>=13.0.0",
+    "httpx>=0.27.0",
+    # Agent interface. Pinned >=2.0 because the tool surface is
+    # registered through Server(on_list_tools=..., on_call_tool=...), which
+    # replaced the 1.x decorator API.
+    "mcp>=2.0.0",
+    # Admin UI: a read-only ASGI app plus the static single-file frontend.
+    # Both already arrive as `mcp` dependencies; declared here because
+    # lorekeeper.admin imports them directly, and an import that only works
+    # because something else happens to pull it in is a dependency either way.
+    "starlette>=0.37.0",
+    "uvicorn>=0.31.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    # Parses maven surefire XML; defused so entity expansion is not reachable
+    "defusedxml>=0.7.1",
+]
+
+[project.scripts]
+lorekeeper = "lorekeeper.cli:main"
+
+# Explicit, because flat-layout auto-discovery treats any top-level directory as a
+# candidate package - and `cache/` (the clone cache this tool writes) makes the
+# build fail with "Multiple top-level packages discovered".
+[tool.setuptools.packages.find]
+include = ["lorekeeper*"]
+
+[build-system]
+requires = ["setuptools>=77.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# The admin UI's frontend is a static file, not a module, so package discovery
+# would leave it out of a wheel and `lorekeeper admin-ui` would serve a 404 for
+# the page itself on any non-editable install. The recursive glob is load bearing:
+# `static/*` does not match `static/vendor/`, so the vendored graph library would
+# be dropped from the wheel and the map would render blank on a real install.
+[tool.setuptools.package-data]
+"lorekeeper.admin" = ["static/*", "static/**/*"]
+
+[tool.black]
+line-length = 100
+target-version = ['py310']
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# atlas_doc_parser (and its func_args dependency) ship no py.typed marker;
+# tree-sitter-json does. Scoped ignore, not a global one.
+module = ["atlas_doc_parser.*", "func_args.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# PyYAML ships no stubs (types-PyYAML would be a second new dependency),
+# and `python_version = "3.10"` predates the stdlib's `tomllib` - which the package
+# already imports (cli.py) and which every interpreter the venv is built on has.
+module = ["yaml", "yaml.*", "tomllib"]
+ignore_missing_imports = true

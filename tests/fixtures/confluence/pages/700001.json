@@ -1,0 +1,18 @@
+{
+  "id": "700001",
+  "status": "current",
+  "title": "Weekly sync 2026-08-19",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 3,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-19T15:00:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Weekly sync 2026-08-19\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Attendees: the reviews team. Decisions land on the implementation plan page, not here.\"}]}]}"
+    }
+  }
+}

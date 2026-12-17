@@ -1,0 +1,45 @@
+<!-- The only copy of the mark: the app header, the favicon and the README all
+     reference this file, and nothing duplicates the geometry.
+
+     The presentation attributes are light ink - the state a sanitiser leaves behind,
+     which is why the README puts it on a dark plate. Where CSS survives (the app,
+     the favicon, any browser) it follows the OS appearance instead. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"
+     role="img" aria-label="Lorekeeper">
+  <style>
+    #edges { stroke: #0B0B0B; }
+    #nodes { fill: #0B0B0B; }
+    @media (prefers-color-scheme: dark) {
+      #edges { stroke: #FFFFFF; }
+      #nodes { fill: #FFFFFF; }
+    }
+  </style>
+
+  <g id="edges" fill="none" stroke="#FFFFFF" stroke-width="10"
+     stroke-linecap="round" stroke-linejoin="round">
+    <line x1="256.00" y1="81.00" x2="407.55" y2="168.50" />
+    <line x1="407.55" y1="168.50" x2="407.55" y2="343.50" />
+    <line x1="407.55" y1="343.50" x2="256.00" y2="431.00" />
+    <line x1="256.00" y1="431.00" x2="104.45" y2="343.50" />
+    <line x1="104.45" y1="343.50" x2="104.45" y2="168.50" />
+    <line x1="104.45" y1="168.50" x2="256.00" y2="81.00" />
+
+    <line x1="256.00" y1="81.00" x2="407.55" y2="343.50" />
+    <line x1="256.00" y1="81.00" x2="104.45" y2="343.50" />
+    <line x1="256.00" y1="431.00" x2="407.55" y2="168.50" />
+    <line x1="256.00" y1="431.00" x2="104.45" y2="168.50" />
+    <line x1="104.45" y1="168.50" x2="407.55" y2="343.50" />
+    <line x1="104.45" y1="343.50" x2="407.55" y2="168.50" />
+  </g>
+
+  <g id="nodes" fill="#FFFFFF">
+    <circle cx="256.00" cy="81.00"  r="22" />
+    <circle cx="407.55" cy="168.50" r="22" />
+    <circle cx="407.55" cy="343.50" r="22" />
+    <circle cx="256.00" cy="431.00" r="22" />
+    <circle cx="104.45" cy="343.50" r="22" />
+    <circle cx="104.45" cy="168.50" r="22" />
+  </g>
+
+  <circle cx="256.00" cy="256.00" r="26" fill="#2A78D6" />
+</svg>

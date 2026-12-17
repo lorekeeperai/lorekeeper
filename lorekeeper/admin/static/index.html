@@ -1,0 +1,2275 @@
+<!DOCTYPE html>
+<!--
+  Lorekeeper admin UI - read-only.
+
+  One document, no build step: it is served as a static file by
+  lorekeeper/admin/app.py and talks to that app's own /api/* surface. There is no
+  mutation path here because there is none in the API - all editing, ingest and
+  triggering stay in the CLI.
+
+  Colour follows the project's data-viz rules and every palette below was run
+  through the validator rather than eyeballed:
+    * edge-type badges are the categorical slots 1-5 in fixed order (blue,
+      orange, aqua, yellow, magenta), each always carrying its text label, so
+      identity is never colour-alone. Three light-mode slots sit below 3:1 on the
+      light surface, so the relief rule applies - hence the visible labels and the
+      table view of every edge list.
+    * node fill on the map is an ORDINAL ramp of one hue (blue), light->dark by
+      fan-out. One hue because fan-out is a magnitude, not an identity: 47 spaces
+      can never be 47 categorical hues.
+    * inferred edges are dashed, not recoloured, so "this is a guess" survives
+      colourblindness, print and forced-colors.
+    * status slots are stepped per surface and each clears 3:1 on the surface it
+      is used against, since a status border is a non-text UI component.
+  Dark mode is stepped for the dark surface from the same ramps and validated
+  against it - not an automatic flip.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lorekeeper - admin</title>
+<!-- Declaring the icon is also what stops the browser probing /favicon.ico, which
+     this app has no route for and answered with a 404 on every page load. -->
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<!-- Read before first paint, so a window opened as "just the map" never flashes
+     the full chrome. `solo=map` keeps only the map pane; `theme` carries the
+     opener's choice across, because the theme button lives in the hidden header. -->
+<script>
+  (() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("solo") === "map") {
+      document.documentElement.dataset.solo = "map";
+      document.title = "Lorekeeper - map";
+    }
+    const theme = params.get("theme");
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  })();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --plane:        #f9f9f7;
+    --surface:      #fcfcfb;
+    --ink:          #0b0b0b;
+    --ink-2:        #52514e;
+    --muted:        #898781;
+    --grid:         #e1e0d9;
+    --baseline:     #c3c2b7;
+    --border:       rgba(11, 11, 11, 0.10);
+    --wash:         rgba(11, 11, 11, 0.04);
+
+    /* Categorical slots, fixed order. Validated light: worst adjacent CVD
+       dE 9.1, normal-vision dE 22.9. */
+    --cat-1: #2a78d6;  /* CALLS */
+    --cat-2: #eb6834;  /* INHERITS */
+    --cat-3: #1baf7a;  /* HANDLED_BY */
+    --cat-4: #eda100;  /* CALLS_REMOTE */
+    --cat-5: #d0409f;  /* IMPORTS - dE 64.7 from slot 4, 46.4 under deuteranopia */
+
+    /* Ordinal blue ramp for node fan-out. Light end clears 2:1 on the light
+       surface (step 250), monotone L, single hue. */
+    --seq-1: #86b6ef;
+    --seq-2: #5598e7;
+    --seq-3: #2a78d6;
+    --seq-4: #184f95;
+
+    /* Stepped for the light surface like every other slot here. The bright amber
+       these used to share measures 1.79:1 on it - under the 3:1 that WCAG 1.4.11
+       asks of a non-text UI component - so it is restepped for dark below rather
+       than serving both. Good and critical already clear 3:1 on both surfaces. */
+    --status-good:     #0ca30c;  /* 3.27:1 on light */
+    --status-warning:  #b87c00;  /* 3.45:1 on light */
+    --status-critical: #d03b3b;  /* 4.68:1 on light */
+    --edge-stroke: #c3c2b7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --plane:    #0d0d0d;
+      --surface:  #1a1a19;
+      --ink:      #ffffff;
+      --ink-2:    #c3c2b7;
+      --muted:    #898781;
+      --grid:     #2c2c2a;
+      --baseline: #383835;
+      --border:   rgba(255, 255, 255, 0.10);
+      --wash:     rgba(255, 255, 255, 0.05);
+      --cat-1: #3987e5;
+      --cat-2: #d95926;
+      --cat-3: #199e70;
+      --cat-4: #c98500;
+      --cat-5: #d95fae;
+      --seq-1: #6da7ec;
+      --seq-2: #3987e5;
+      --seq-3: #256abf;
+      --seq-4: #184f95;
+      --status-warning: #fab219;  /* 9.49:1 on dark */
+      --edge-stroke: #383835;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --plane:    #0d0d0d;
+    --surface:  #1a1a19;
+    --ink:      #ffffff;
+    --ink-2:    #c3c2b7;
+    --muted:    #898781;
+    --grid:     #2c2c2a;
+    --baseline: #383835;
+    --border:   rgba(255, 255, 255, 0.10);
+    --wash:     rgba(255, 255, 255, 0.05);
+    --cat-1: #3987e5;
+    --cat-2: #d95926;
+    --cat-3: #199e70;
+    --cat-4: #c98500;
+    --cat-5: #d95fae;
+    --seq-1: #6da7ec;
+    --seq-2: #3987e5;
+    --seq-3: #256abf;
+    --seq-4: #184f95;
+    --status-warning: #fab219;  /* 9.49:1 on dark */
+    --edge-stroke: #383835;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--plane);
+    color: var(--ink);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+    padding: 14px 20px; background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: .01em; }
+  /* Centred, not baseline-aligned: an image has no text baseline of its own. */
+  header .mark {
+    width: 22px; height: 22px; flex: none; align-self: center;
+    margin-right: -6px;
+  }
+  .ro-badge {
+    font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--ink-2); border: 1px solid var(--border);
+    border-radius: 999px; padding: 2px 9px;
+  }
+  header .spacer { flex: 1; }
+  nav { display: flex; gap: 2px; flex-wrap: wrap; }
+  nav button, .btn {
+    font: inherit; color: var(--ink-2); background: transparent;
+    border: 1px solid transparent; border-radius: 6px;
+    padding: 5px 11px; cursor: pointer;
+  }
+  nav button:hover, .btn:hover { background: var(--wash); color: var(--ink); }
+  nav button[aria-current="page"] {
+    color: var(--ink); background: var(--wash); border-color: var(--border);
+    font-weight: 600;
+  }
+  main { padding: 20px; max-width: 1500px; }
+  section[hidden] { display: none; }
+  h2 { font-size: 15px; font-weight: 650; margin: 0 0 4px; }
+  .sub { color: var(--ink-2); margin: 0 0 16px; max-width: 78ch; }
+  .muted { color: var(--muted); }
+
+  /* KPI row of stat tiles: label (sentence case), value, then one line of note. */
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 18px; }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 16px; min-width: 132px;
+  }
+  .tile .label { font-size: 12px; color: var(--ink-2); }
+  .tile .value { font-size: 26px; font-weight: 620; line-height: 1.15; margin-top: 2px; }
+  .tile .note  { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type="search"], input[type="text"], select {
+    font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--baseline); border-radius: 6px; padding: 6px 10px;
+  }
+  input[type="search"] { min-width: 280px; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td {
+    text-align: left; padding: 6px 10px;
+    border-bottom: 1px solid var(--grid); vertical-align: top;
+  }
+  th { color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: var(--wash); }
+  code, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  }
+  a { color: var(--cat-1); }
+  .link {
+    background: none; border: 0; padding: 0; font: inherit;
+    color: var(--cat-1); cursor: pointer; text-align: left;
+  }
+  .link:hover { text-decoration: underline; }
+
+  /* Edge-type badge: colour + its own text label, so identity never rests on
+     hue (and the light-mode contrast WARN is relieved). */
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 600; letter-spacing: .03em;
+    color: var(--ink-2); white-space: nowrap;
+  }
+  .badge .swatch {
+    width: 10px; height: 10px; border-radius: 3px;
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  .badge[data-type="CALLS"]        .swatch { background: var(--cat-1); }
+  .badge[data-type="INHERITS"]     .swatch { background: var(--cat-2); }
+  .badge[data-type="HANDLED_BY"]   .swatch { background: var(--cat-3); }
+  .badge[data-type="CALLS_REMOTE"] .swatch { background: var(--cat-4); }
+  .badge[data-type="IMPORTS"]      .swatch { background: var(--cat-5); }
+  /* The doc family, on the same five slots by role (see EDGE_SLOTS). */
+  .badge[data-type="CONTAINS"]          .swatch { background: var(--cat-1); }
+  .badge[data-type="REFERENCES"]        .swatch { background: var(--cat-2); }
+  .badge[data-type="DESCRIBED_BY"]      .swatch { background: var(--cat-3); }
+  .badge[data-type="DOCUMENTS"]         .swatch { background: var(--cat-4); }
+  .badge[data-type="REFERENCES_REMOTE"] .swatch { background: var(--cat-5); }
+
+  .pill {
+    font-size: 11px; border: 1px solid var(--border); border-radius: 999px;
+    padding: 1px 8px; color: var(--ink-2);
+  }
+  .pill.warn { border-color: var(--status-warning); color: var(--ink); }
+  .pill.bad  { border-color: var(--status-critical); color: var(--ink); }
+  .pill.ok   { border-color: var(--status-good); color: var(--ink); }
+
+  .notice {
+    border: 1px solid var(--border); border-left: 3px solid var(--status-warning);
+    border-radius: 8px; padding: 12px 14px; background: var(--surface);
+    max-width: 82ch;
+  }
+  .notice h3 { margin: 0 0 6px; font-size: 13px; }
+  .notice p { margin: 0; color: var(--ink-2); }
+
+  /* Map */
+  .map-wrap { position: relative; }
+  /* Cytoscape renders to its own canvas inside this box, so the height is the
+     only thing CSS decides. Node and edge styling lives in the `style` array in
+     drawMap(), because the library needs resolved values, not custom properties.
+     `cursor: grab` is honest here: the surface really does pan. */
+  #map { display: block; width: 100%; height: 620px; cursor: grab; }
+  #map:active { cursor: grabbing; }
+  #space-graph { display: block; width: 100%; height: 620px; cursor: grab; }
+  #space-graph:active { cursor: grabbing; }
+  .tooltip {
+    position: absolute; pointer-events: none; z-index: 10;
+    background: var(--surface); color: var(--ink);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-size: 12px; max-width: 320px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+  }
+  .tooltip[hidden] { display: none; }
+  .tooltip b { font-weight: 620; }
+  /* Find-on-map results. An overlay on the canvas rather than a block under it,
+     so picking a hit never scrolls the map out of view - in a solo window there is
+     nowhere else for it to go. */
+  .picks {
+    position: absolute; top: 12px; left: 12px; z-index: 11;
+    width: min(440px, 90%); max-height: 60%; overflow: auto;
+    background: var(--surface); color: var(--ink);
+    border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+  }
+  .picks[hidden] { display: none; }
+  .picks .head {
+    display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px;
+    color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+    border-bottom: 1px solid var(--grid);
+  }
+  .picks .pick {
+    display: block; width: 100%; text-align: left; padding: 7px 10px;
+    border: 0; border-bottom: 1px solid var(--grid); background: transparent;
+    color: var(--ink); cursor: pointer; font: inherit;
+  }
+  .picks .pick:last-child { border-bottom: 0; }
+  .picks .pick:hover, .picks .pick[aria-selected="true"] { background: var(--wash); }
+  .picks .pick .where { color: var(--muted); }
+  /* Solo mode (`?solo=map`): the map pane in its own window. The controls and the
+     canvas survive; the header's tabs would navigate away from "just the map", and
+     the tiles, legend and edge table belong to the full page. Flex rather than a
+     fixed height so the canvas takes whatever the window gives it. */
+  html[data-solo="map"], html[data-solo="map"] body { height: 100%; }
+  html[data-solo="map"] body { display: flex; flex-direction: column; }
+  html[data-solo="map"] header, html[data-solo="map"] #view-map > h2,
+  html[data-solo="map"] #view-map > .sub, html[data-solo="map"] #map-tiles,
+  html[data-solo="map"] #map-legend, html[data-solo="map"] #map-edges-card,
+  html[data-solo="map"] #map-window { display: none; }
+  html[data-solo="map"] main {
+    flex: 1; display: flex; flex-direction: column; min-height: 0;
+    max-width: none; padding: 10px 12px;
+  }
+  html[data-solo="map"] #view-map:not([hidden]) {
+    flex: 1; display: flex; flex-direction: column; min-height: 0;
+  }
+  html[data-solo="map"] .map-wrap { flex: 1; min-height: 0; margin-bottom: 0; }
+  html[data-solo="map"] #map { height: 100%; }
+  .legend {
+    display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-start;
+    padding-top: 10px; border-top: 1px solid var(--grid); margin-top: 8px;
+    font-size: 12px; color: var(--ink-2);
+  }
+  .legend .title { font-weight: 600; color: var(--ink); margin-bottom: 4px; }
+  .legend .items { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .legend .chip { display: inline-flex; align-items: center; gap: 5px; }
+  .legend .chip i {
+    width: 12px; height: 12px; border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--surface); display: inline-block;
+  }
+  .err {
+    border-left: 3px solid var(--status-critical); padding: 10px 14px;
+    background: var(--surface); border-radius: 8px; margin-bottom: 14px;
+  }
+
+  /* Loading. A corpus-wide view is one S3 read per space, so several seconds is
+     normal and the wait has to be visible: without it the UI is indistinguishable
+     from one that has silently failed. Three signals, because they answer
+     different questions - a bar (something is happening), a label (what), and
+     dimmed content (what you are looking at is stale). */
+  #busy {
+    position: fixed; top: 0; left: 0; right: 0; height: 2px;
+    background: var(--wash); overflow: hidden; z-index: 20;
+  }
+  #busy[hidden] { display: none; }
+  #busy::after {
+    content: ""; position: absolute; inset: 0;
+    width: 35%; background: var(--cat-1);
+    animation: slide 1.1s ease-in-out infinite;
+  }
+  @keyframes slide {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(340%); }
+  }
+  .busy-label {
+    font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--cat-1); border: 1px solid var(--cat-1);
+    border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+  }
+  .busy-label[hidden] { display: none; }
+  /* Stale content stays legible but visibly not-current. Pointer events stay on:
+     dimming is a hint, not a modal, and the tabs must remain usable. */
+  main[aria-busy="true"] .stale { opacity: .45; transition: opacity .15s; }
+  button[disabled], input[disabled], select[disabled] {
+    opacity: .5; cursor: not-allowed;
+  }
+  /* An indeterminate bar is decoration; a reader who suppresses motion still gets
+     the label and the dimming. */
+  @media (prefers-reduced-motion: reduce) {
+    #busy::after { animation: none; width: 100%; opacity: .55; }
+    main[aria-busy="true"] .stale { transition: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <img class="mark" src="/static/logo.svg" alt="" width="22" height="22">
+  <h1>Lorekeeper</h1>
+  <span class="ro-badge" title="This UI has no mutation path. Ingest, editing and triggering are CLI-only.">read-only</span>
+  <nav id="tabs">
+    <button data-view="hyperspaces">Hyperspaces</button>
+    <button data-view="map">Map</button>
+    <button data-view="space">Space</button>
+    <button data-view="inventory">Components</button>
+    <button data-view="search">Search</button>
+  </nav>
+  <span class="spacer"></span>
+  <span class="busy-label" id="busy-label" hidden></span>
+  <button class="btn" id="theme" title="Switch theme">Theme</button>
+</header>
+<div id="busy" hidden role="presentation"></div>
+
+<main id="main">
+  <div id="error" class="err" hidden></div>
+
+  <!-- (i) hyperspace list -->
+  <section id="view-hyperspaces">
+    <h2>Hyperspaces</h2>
+    <p class="sub">A hyperspace is a named set of spaces: the cross-repo linking
+      boundary and the query scope. A space in no hyperspace gets no cross-repo
+      edges.</p>
+    <div class="tiles" id="summary-tiles"></div>
+    <div class="card"><div id="hyperspaces-table"></div></div>
+  </section>
+
+  <!-- (ii) network map -->
+  <section id="view-map" hidden>
+    <h2>Cross-repo map</h2>
+    <p class="sub">Spaces in one hyperspace, and the edges between them: HTTP
+      <code>CALLS_REMOTE</code> and shared-library <code>IMPORTS</code>, counted and
+      coloured apart. Node shade is fan-out (distinct callee spaces); stroke
+      width is how many calls run that way. Every edge lands on a node that is
+      drawn - a resolved edge whose target is outside this hyperspace is counted
+      separately, and a pending edge has no target at all.</p>
+    <div class="row" style="margin-bottom:14px">
+      <label for="map-hs" class="muted">Hyperspace</label>
+      <select id="map-hs"></select>
+      <label class="muted"><input type="checkbox" id="labels-all"> Label every space</label>
+      <label class="muted"><input type="checkbox" id="hide-isolated"> Hide spaces with no edges</label>
+      <button class="btn" id="map-fit">Fit to view</button>
+      <button class="btn" id="map-window" title="Just the map, in its own window">Open in a window</button>
+    </div>
+    <div class="row" style="margin-bottom:14px">
+      <label for="map-q" class="muted">Find</label>
+      <input type="search" id="map-q" placeholder="a space, or any component - e.g. orders, OrderController">
+      <button class="btn" id="map-q-go">Find</button>
+      <span id="map-selected"></span>
+    </div>
+    <div class="tiles stale" id="map-tiles"></div>
+    <div class="card map-wrap stale">
+      <div id="map" role="application" aria-label="Network map of spaces and their cross-repo calls. Drag to pan, scroll to zoom, click a space to open it."></div>
+      <div class="tooltip" id="tip" hidden></div>
+      <div class="picks" id="map-picks" hidden role="listbox" aria-label="Matches on the map"></div>
+      <!-- Static, so it lives in the markup: the encoding does not depend on the
+           data, and rebuilding it on every redraw was the only reason it was JS. -->
+      <div class="legend" id="map-legend">
+        <div>
+          <div class="title">Fan-out (distinct callee spaces)</div>
+          <div class="items">
+            <span class="chip"><i style="background:var(--seq-1)"></i>0 (no calls out)</span>
+            <span class="chip"><i style="background:var(--seq-2)"></i>1-2</span>
+            <span class="chip"><i style="background:var(--seq-3)"></i>3-5</span>
+            <span class="chip"><i style="background:var(--seq-4)"></i>6+</span>
+          </div>
+        </div>
+        <div>
+          <div class="title">Edge</div>
+          <div class="items">
+            <span class="chip"><svg width="34" height="10" aria-hidden="true"><line x1="1" y1="5" x2="33" y2="5" stroke="var(--edge-stroke)" stroke-width="3"/></svg>CALLS_REMOTE (HTTP)</span>
+            <span class="chip"><svg width="34" height="10" aria-hidden="true"><line x1="1" y1="5" x2="33" y2="5" stroke="var(--cat-5)" stroke-width="3"/></svg>IMPORTS (shared library)</span>
+            <span class="chip"><svg width="34" height="10" aria-hidden="true"><line x1="1" y1="5" x2="33" y2="5" stroke="var(--edge-stroke)" stroke-width="2"/></svg>thin = few calls</span>
+            <span class="chip"><svg width="34" height="10" aria-hidden="true"><line x1="1" y1="5" x2="33" y2="5" stroke="var(--edge-stroke)" stroke-width="6"/></svg>thick = many</span>
+            <span class="chip"><svg width="34" height="10" aria-hidden="true"><line x1="1" y1="5" x2="33" y2="5" stroke="var(--edge-stroke)" stroke-width="2" stroke-dasharray="5 4"/></svg>dashed = inferred, not an AST fact</span>
+          </div>
+        </div>
+        <div>
+          <div class="title">Marker size</div>
+          <div class="items"><span class="chip">total degree (calls out + calls in)</span></div>
+        </div>
+        <div>
+          <div class="title">Navigating</div>
+          <div class="items"><span class="chip">drag to pan &middot; scroll to zoom &middot; drag a space to move it &middot; click a space to open it</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card" id="map-edges-card">
+      <h2>Edges</h2>
+      <p class="sub">The same data as a table - the accessible view of the map,
+        and the one you can read exact numbers off.</p>
+      <div id="map-edges"></div>
+    </div>
+  </section>
+
+  <!-- (iii) space detail -->
+  <section id="view-space" hidden>
+    <h2>Space detail</h2>
+    <p class="sub">One repository: its components, and its edges by type.</p>
+    <div class="row" style="margin-bottom:14px">
+      <label for="space-pick" class="muted">Space</label>
+      <select id="space-pick"></select>
+      <label class="muted"><input type="checkbox" id="space-graph-all"> Show components with no edges</label>
+      <button class="btn" id="space-graph-fit">Fit to view</button>
+    </div>
+    <div class="card map-wrap">
+      <h2>Component graph</h2>
+      <p class="sub" id="space-graph-note"></p>
+      <div id="space-graph" role="application" aria-label="Graph of this space's components and the edges between them. Drag to pan, scroll to zoom, click a component to open its call graph."></div>
+      <div class="tooltip" id="space-tip" hidden></div>
+      <div class="legend">
+        <div>
+          <div class="title">Edge</div>
+          <!-- Each chip names both families sharing its slot (EDGE_SLOTS): the
+               pair never draws in one graph - a doc space has no CALLS, a code
+               space no CONTAINS - so the hue is unambiguous in any one chart. -->
+          <div class="items">
+            <span class="chip"><i style="background:var(--cat-1)"></i>CALLS / CONTAINS</span>
+            <span class="chip"><i style="background:var(--cat-2)"></i>INHERITS / REFERENCES</span>
+            <span class="chip"><i style="background:var(--cat-3)"></i>HANDLED_BY / DESCRIBED_BY</span>
+            <span class="chip"><i style="background:var(--cat-4)"></i>CALLS_REMOTE / DOCUMENTS</span>
+            <span class="chip"><i style="background:var(--cat-5)"></i>IMPORTS / REFERENCES_REMOTE</span>
+            <span class="chip">dashed = target not resolved</span>
+          </div>
+        </div>
+        <div>
+          <div class="title">Component</div>
+          <div class="items">
+            <span class="chip">rounded square = class / interface</span>
+            <span class="chip">circle = method / function</span>
+            <span class="chip">tag = route / collection</span>
+            <span class="chip">rectangle = page</span>
+            <span class="chip">dashed outline = not held in this space</span>
+          </div>
+        </div>
+        <div>
+          <div class="title">Navigating</div>
+          <div class="items"><span class="chip">drag to pan &middot; scroll to zoom &middot; click a component for its call graph</span></div>
+        </div>
+      </div>
+    </div>
+    <div id="space-body" class="stale"></div>
+  </section>
+
+  <!-- (iv) flat inventory -->
+  <section id="view-inventory" hidden>
+    <h2>All components</h2>
+    <p class="sub">The flat list across every space. Paged: a corpus-wide
+      inventory reads every space, so it is served a page at a time.</p>
+    <div class="row" style="margin-bottom:14px">
+      <label for="inv-type" class="muted">Type</label>
+      <select id="inv-type">
+        <option value="">any</option>
+        <option>function</option><option>method</option><option>class</option>
+        <option>module</option><option>route</option><option>file</option>
+        <option>document</option><option>collection</option>
+      </select>
+      <label for="inv-space" class="muted">Space</label>
+      <select id="inv-space"><option value="">all</option></select>
+      <button class="btn" id="inv-prev">Previous</button>
+      <button class="btn" id="inv-next">Next</button>
+      <span class="muted" id="inv-range"></span>
+    </div>
+    <div class="card stale"><div id="inv-table"></div></div>
+  </section>
+
+  <!-- (vii) component detail: the call graph -->
+  <section id="view-component" hidden>
+    <h2>Component</h2>
+    <p class="sub">One component and its call graph: what it calls, and
+      <b>who calls it</b>. The reverse direction is read from the adjacency ingest
+      already materialized - <code>reverse_index.json</code> within the space, and
+      the <code>inbound/</code> fragments the calling spaces wrote - so it is a
+      traversal, not a guess. This is the question semantic search cannot answer.</p>
+    <div id="component-body" class="stale"></div>
+  </section>
+
+  <!-- (v) search: one box, three MCP tools -->
+  <section id="view-search" hidden>
+    <h2>Search</h2>
+    <p class="sub">One box, answered by the same MCP tools coding agents call:
+      <b>Components</b> from <code>search_code</code>, <b>Repositories</b> from
+      <code>search_spaces</code> and <b>Documentation</b> from
+      <code>search_docs</code>. Each table is that tool's result as it returned
+      it - same items, same order, same scores - and every hit says whether it was
+      found by meaning (<b>semantic</b>, over the S3 Vectors index) or by literal
+      match (<b>substring</b>). The time each tool took is shown beside the box.</p>
+    <div class="row" style="margin-bottom:6px">
+      <input type="search" id="q" placeholder="e.g. OrderController, or: where is a booking cancelled and refunded?">
+      <button class="btn" id="q-go">Search</button>
+      <span class="muted" id="q-meta"></span>
+    </div>
+    <p class="sub" id="q-note"></p>
+    <div class="card stale" id="q-spaces" hidden></div>
+    <div class="card stale" id="q-components" hidden></div>
+    <div class="card stale" id="q-docs" hidden></div>
+    <div class="notice" id="q-relational" hidden>
+      <h3>Looking for callers?</h3>
+      <p>Neither engine answers "who calls X". Similarity ranks text that
+        <em>resembles</em> the query, so a question about callers returns the thing
+        named rather than the things that call it - and the callers are a graph
+        fact, not a similarity. Open the component and read its call graph
+        instead: click any component name below.</p>
+    </div>
+  </section>
+</main>
+
+<script src="/static/vendor/cytoscape.min.js"></script>
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const NODE_BUCKETS = [
+  { max: 0,        fill: "var(--seq-1)", label: "0 (no calls out)" },
+  { max: 2,        fill: "var(--seq-2)", label: "1-2" },
+  { max: 5,        fill: "var(--seq-3)", label: "3-5" },
+  { max: Infinity, fill: "var(--seq-4)", label: "6+" },
+];
+// Mirrors the reader's EDGE_TYPES, knowledge-base groups ahead of shard groups.
+// This const once drifted to 5 while the backend advertised 6, which is
+// exactly how REFERENCES_REMOTE never rendered - keep the two lists identical.
+const EDGE_TYPES = [
+  "CALLS", "INHERITS", "HANDLED_BY", "CONTAINS", "REFERENCES", "DESCRIBED_BY",
+  "CALLS_REMOTE", "IMPORTS", "DOCUMENTS", "REFERENCES_REMOTE",
+];
+// Colour slot per edge type. The doc family reuses the five validated
+// categorical slots by role (structural backbone in slot 1, cross-space seam
+// in slot 4) rather than growing the palette: nine or ten hues would fail the
+// CVD validation the five slots passed. Legitimate because the two families
+// never draw in the same space graph - a doc space has no CALLS, a code space
+// no CONTAINS - so within any one chart the assignment stays
+// one-hue-one-identity; and badges always carry their text label, so identity
+// never rests on colour even where both families share a table (a
+// component-detail page).
+const EDGE_SLOTS = {
+  CALLS: 1, INHERITS: 2, HANDLED_BY: 3, CALLS_REMOTE: 4, IMPORTS: 5,
+  CONTAINS: 1, REFERENCES: 2, DESCRIBED_BY: 3, DOCUMENTS: 4, REFERENCES_REMOTE: 5,
+};
+
+const state = {
+  view: "hyperspaces",
+  spaces: [],
+  hyperspaces: [],
+  graph: null,
+  cy: null,
+  // The selected space on the map - a find hit, or a tap in a solo window - kept
+  // outside Cytoscape because every redraw (theme, toggles) builds a new instance.
+  // `hit` is the component that led here, when a component did; null for a space.
+  mapSelected: null,
+  mapPicks: [],
+  space: null,
+  spaceCy: null,
+  spaceGraphForced: false,
+  invOffset: 0,
+  invTotal: 0,
+  semantic: null,
+  // The active documentation label filter; null = unfiltered. Verbatim
+  // page labels - clicking a hit's label pill sets it, "clear" resets it.
+  docLabel: null,
+  // Origin of the configured wiki base (`/api/summary`), or null when the
+  // deployment has no wiki - null renders every path exactly as with no wiki links.
+  // Set at boot: loadHyperspaces() always runs before the first view is drawn.
+  wikiOrigin: null,
+};
+
+// --- plumbing -------------------------------------------------------------
+
+const esc = (v) =>
+  String(v == null ? "" : v).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path) {
+  const res = await fetch(path, { headers: { Accept: "application/json" } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message = (body.error && body.error.message) || res.statusText;
+    throw new Error(message);
+  }
+  return body;
+}
+
+let inflight = 0;
+let busyLabel = null;
+
+// Search locks its own input and button: both searches read every space in scope,
+// so a second Enter before the first returns is a duplicate corpus read.
+const SEARCH_BUSY = { label: "Searching", lock: ["q", "q-go"] };
+
+function beginBusy(label, controls) {
+  inflight += 1;
+  if (label && !busyLabel) {
+    busyLabel = label;
+    const pill = $("busy-label");
+    pill.textContent = label;
+    pill.hidden = false;
+  }
+  $("busy").hidden = false;
+  $("main").setAttribute("aria-busy", "true");
+  // Disabling the control that started the request is the only thing that stops
+  // a second click firing a duplicate read of the whole corpus.
+  for (const control of controls) {
+    // Remember rather than assume: the semantic input is also disabled when the
+    // pane is dark, and clearing that on completion would offer a search that
+    // cannot run.
+    control.dataset.wasDisabled = control.disabled ? "1" : "";
+    control.disabled = true;
+  }
+}
+
+function endBusy(label, controls) {
+  inflight = Math.max(0, inflight - 1);
+  for (const control of controls) {
+    control.disabled = control.dataset.wasDisabled === "1";
+    delete control.dataset.wasDisabled;
+  }
+  if (label && busyLabel === label) {
+    busyLabel = null;
+    $("busy-label").hidden = true;
+  }
+  if (inflight === 0) {
+    $("busy").hidden = true;
+    $("main").removeAttribute("aria-busy");
+  }
+}
+
+function showError(message) {
+  const box = $("error");
+  if (!message) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = "<b>Could not load:</b> " + esc(message);
+}
+
+function tile(label, value, note) {
+  return `<div class="tile"><div class="label">${esc(label)}</div>` +
+         `<div class="value">${esc(value)}</div>` +
+         (note ? `<div class="note">${esc(note)}</div>` : "") + `</div>`;
+}
+
+function table(columns, rows) {
+  if (!rows.length) return `<p class="muted">Nothing to show.</p>`;
+  const head = columns
+    .map((c) => `<th class="${c.num ? "num" : ""}">${esc(c.label)}</th>`).join("");
+  const body = rows.map((r) =>
+    "<tr>" + columns.map((c) =>
+      `<td class="${c.num ? "num" : ""}">${c.cell(r)}</td>`).join("") + "</tr>").join("");
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function badge(type) {
+  return `<span class="badge" data-type="${esc(type)}">` +
+         `<i class="swatch"></i>${esc(type)}</span>`;
+}
+
+function spaceLink(spaceId) {
+  if (!spaceId) return `<span class="muted">-</span>`;
+  return `<button class="link" data-space="${esc(spaceId)}">${esc(spaceId)}</button>`;
+}
+
+// admin-ui:helpers:begin
+// A doc component's `file_path` is site-rooted (`/wiki/spaces/...`) while the
+// configured `confluence_url` is the *wiki base* (`https://<site>.atlassian.net/wiki`
+// - the shape the connector consumes), so a naive join doubles the `/wiki`
+// segment into a 404. The join is therefore origin + path, and it happens only
+// here. `startsWith("/wiki/")` is the predicate rather than `language` because
+// the relation tables render rows that carry no language - and a
+// `src/main/java/...` path must never become a link.
+function wikiOriginOf(base) {
+  if (!base) return null;
+  try { return new URL(base).origin; } catch { return null; }
+}
+
+function wikiHref(filePath) {
+  if (!state.wikiOrigin || !filePath || !filePath.startsWith("/wiki/")) return null;
+  return state.wikiOrigin + filePath;
+}
+
+// The whole cell: an anchor when the path is a wiki page and a base is known,
+// otherwise byte-for-byte the span every one of these sites rendered without
+// wiki links - an unset base must not change a single row. `suffix` is the `:line`
+// tail some sites append; it belongs to the text, never to the href.
+function wikiLink(filePath, suffix) {
+  const text = `${esc(filePath)}${suffix || ""}`;
+  const href = wikiHref(filePath);
+  if (!href) return `<span class="mono">${text}</span>`;
+  return `<a class="mono" href="${esc(href)}" target="_blank" ` +
+         `rel="noopener noreferrer">${text}</a>`;
+}
+// admin-ui:helpers:end
+
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-space]");
+  if (!target) return;
+  $("space-pick").value = target.dataset.space;
+  select("space");
+  loadSpace(target.dataset.space);
+});
+
+// --- views ----------------------------------------------------------------
+
+// `component` has no tab: it is reached by clicking a component, and its content
+// is one specific component rather than a browsable pane.
+const VIEWS = ["hyperspaces", "map", "space", "inventory", "search", "component"];
+
+// `?solo=map`: this document is a window showing only the map pane (set in the
+// head, before paint). Every navigation collapses onto the map, since the pane is
+// the whole point of the window.
+const SOLO = document.documentElement.dataset.solo || null;
+
+function select(view) {
+  if (SOLO === "map") view = "map";
+  state.view = view;
+  // The view lives in the fragment so a pane is linkable and survives a reload -
+  // an admin tool gets sent to people ("look at the map for this hyperspace").
+  if (location.hash.slice(1) !== view) history.replaceState(null, "", "#" + view);
+  for (const button of $("tabs").querySelectorAll("button")) {
+    const on = button.dataset.view === view;
+    button.toggleAttribute("aria-current", on);
+    if (on) button.setAttribute("aria-current", "page");
+  }
+  for (const name of VIEWS) {
+    $("view-" + name).hidden = name !== view;
+  }
+  if (view === "map" && !state.graph) run(loadGraph, { label: "Loading map" });
+  if (view === "inventory" && !$("inv-table").innerHTML)
+    run(loadInventory, { label: "Loading components" });
+  if (view === "space" && !$("space-body").innerHTML)
+    run(() => loadSpace(), { label: "Loading space" });
+}
+
+$("tabs").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-view]");
+  if (button) select(button.dataset.view);
+});
+
+addEventListener("hashchange", () => {
+  const view = location.hash.slice(1);
+  if (VIEWS.includes(view) && view !== state.view) select(view);
+});
+
+$("theme").addEventListener("click", () => {
+  const now = document.documentElement.dataset.theme;
+  const dark = now ? now === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  if (state.graph) drawMap();
+  if (state.space) drawSpaceGraph();
+});
+
+// (i) hyperspaces + summary
+
+async function loadHyperspaces() {
+  const [summary, data] = await Promise.all([
+    api("/api/summary"), api("/api/hyperspaces"),
+  ]);
+  state.hyperspaces = data.hyperspaces;
+  state.semantic = {
+    available: summary.semantic_search_available,
+    reason: summary.semantic_search_reason,
+  };
+  state.wikiOrigin = wikiOriginOf(summary.confluence_url);
+
+  $("summary-tiles").innerHTML =
+    tile("Spaces", summary.spaces, "one repository each") +
+    tile("Hyperspaces", summary.hyperspaces, "linking boundaries") +
+    tile("Components", summary.components.toLocaleString(),
+         "from each space's commit marker") +
+    tile("Semantic search",
+         summary.semantic_search_available ? "Available" : "Unavailable",
+         summary.semantic_search_available
+           ? "S3 Vectors index configured" : "see the Semantic tab");
+
+  $("hyperspaces-table").innerHTML = table([
+    { label: "Hyperspace", cell: (h) =>
+        `<button class="link" data-hs="${esc(h.id)}">${esc(h.name || h.id)}</button>` +
+        `<div class="muted mono">${esc(h.id)}</div>` },
+    { label: "Description", cell: (h) =>
+        esc(h.description || "") || `<span class="muted">-</span>` },
+    { label: "Spaces", num: true, cell: (h) => h.space_count },
+    { label: "Not ingested", num: true, cell: (h) =>
+        h.spaces_not_ingested.length
+          ? `<span class="pill warn">${h.spaces_not_ingested.length}</span>`
+          : `<span class="muted">0</span>` },
+  ], state.hyperspaces);
+
+  $("hyperspaces-table").querySelectorAll("[data-hs]").forEach((button) => {
+    button.addEventListener("click", () => {
+      $("map-hs").value = button.dataset.hs;
+      select("map");
+      loadGraph();
+    });
+  });
+
+  $("map-hs").innerHTML = state.hyperspaces
+    .map((h) => `<option value="${esc(h.id)}">${esc(h.name || h.id)}</option>`)
+    .join("") || `<option value="">(none)</option>`;
+
+}
+
+// (ii) map
+
+async function loadGraph() {
+  const id = $("map-hs").value;
+  if (!id) {
+    $("map-tiles").innerHTML = "";
+    $("map-edges").innerHTML = `<p class="muted">No hyperspace to draw. Create one with <code>lorekeeper hyperspace create</code>.</p>`;
+    return;
+  }
+  const graph = await api(`/api/hyperspaces/${encodeURIComponent(id)}/graph`);
+  state.graph = graph;
+  // A selection names a space in the previous hyperspace; it means nothing here.
+  state.mapSelected = null;
+  state.mapPicks = [];
+  $("map-picks").hidden = true;
+
+  const s = graph.stats;
+  $("map-tiles").innerHTML =
+    tile("Spaces", s.spaces, `${s.spaces_ingested} ingested`) +
+    tile("Calls out", (s.resolved_by_type || {}).CALLS_REMOTE ?? 0,
+         "resolved CALLS_REMOTE (HTTP)") +
+    tile("Imports", (s.resolved_by_type || {}).IMPORTS ?? 0,
+         "resolved IMPORTS (symbol coupling)") +
+    tile("Space pairs", s.space_pairs, "edges drawn on the map") +
+    tile("Fan-out", `${s.fan_out_median} / ${s.fan_out_max}`,
+         `median / max, over ${s.spaces_with_outbound} calling spaces`) +
+    tile("Pending calls", (s.pending_by_type || {}).CALLS_REMOTE ?? 0,
+         "HTTP seam seen, target not ingested") +
+    tile("Pending imports", (s.pending_by_type || {}).IMPORTS ?? 0,
+         "mostly third-party packages, never resolvable here") +
+    tile("Out of scope", s.edges_out_of_scope, "target outside this hyperspace") +
+    tile("Dangling", s.dangling_endpoints, "endpoints naming no space");
+
+  drawMap();
+
+  $("map-edges").innerHTML = table([
+    { label: "From", cell: (e) => spaceLink(e.from_space) },
+    { label: "To", cell: (e) => spaceLink(e.to_space) },
+    { label: "Calls", num: true, cell: (e) => e.weight },
+    { label: "Distinct targets", num: true, cell: (e) => e.distinct_targets },
+    { label: "Provenance", cell: (e) =>
+        e.inferred
+          ? `<span class="pill warn">inferred</span> <span class="muted">${esc(e.sources.join(", "))}</span>`
+          : `<span class="pill ok">ast</span>` },
+    { label: "Min confidence", num: true, cell: (e) => e.min_confidence },
+  ], graph.edges);
+}
+
+$("map-hs").addEventListener("change", loadGraph);
+$("labels-all").addEventListener("change", drawMap);
+$("map-fit").addEventListener("click", fitMap);
+$("hide-isolated").addEventListener("change", drawMap);
+
+const FIND_BUSY = { label: "Finding", lock: ["map-q", "map-q-go"] };
+$("map-q-go").addEventListener("click", () => run(findOnMap, FIND_BUSY));
+$("map-q").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") run(findOnMap, FIND_BUSY);
+});
+$("map-picks").addEventListener("click", (event) => {
+  if (event.target.closest("#map-picks-close")) { $("map-picks").hidden = true; return; }
+  const pick = event.target.closest("[data-pick]");
+  if (pick) pickOnMap(Number(pick.dataset.pick));
+});
+$("map-selected").addEventListener("click", (event) => {
+  if (event.target.closest("#map-unselect")) selectMapNode(null);
+});
+$("map-window").addEventListener("click", () => {
+  const url = new URL(location.href);
+  url.search = "";
+  url.searchParams.set("solo", "map");
+  if ($("map-hs").value) url.searchParams.set("hs", $("map-hs").value);
+  const theme = document.documentElement.dataset.theme;
+  if (theme) url.searchParams.set("theme", theme);
+  url.hash = "map";
+  // A named target, so a second click brings the one window forward instead of
+  // opening another; `popup` asks for a bare window with no tab strip.
+  window.open(url, "lorekeeper-map", "popup=yes,width=1280,height=860");
+});
+
+// Node fill is the ordinal fan-out ramp, size is total degree, edge width is the
+// call count, and an inferred edge is dashed rather than recoloured. Layout is
+// seeded in sorted order so the same corpus draws the same way twice.
+
+const nodeFill = (fanOut) =>
+  (NODE_BUCKETS.find((b) => fanOut <= b.max) || NODE_BUCKETS[0]).fill;
+// >= 8px markers, growing with total degree so the hubs read first.
+const nodeRadius = (degree) => 5 + Math.min(11, Math.sqrt(degree) * 3.4);
+
+// Resolved against the live document, because Cytoscape styles want real colour
+// values and the palette is CSS custom properties that change with the theme.
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function graphElements(graph) {
+  const hideIsolated = $("hide-isolated").checked;
+  const degree = new Map(
+    graph.nodes.map((n) => [n.space_id, n.fan_out + n.fan_in])
+  );
+  const nodes = graph.nodes
+    .filter((n) => !hideIsolated || (degree.get(n.space_id) || 0) > 0)
+    // Sorted so the layout seeds in a stable order and the same corpus lays out
+    // the same way twice.
+    .sort((a, b) => a.space_id.localeCompare(b.space_id));
+  const present = new Set(nodes.map((n) => n.space_id));
+  const maxWeight = Math.max(1, ...graph.edges.map((e) => e.weight));
+
+  return [
+    ...nodes.map((n) => ({
+      group: "nodes",
+      data: {
+        id: n.space_id,
+        label: n.space_id,
+        degree: degree.get(n.space_id) || 0,
+        diameter: nodeRadius(degree.get(n.space_id) || 0) * 2,
+        fill: cssVar(nodeFill(n.fan_out).replace("var(", "").replace(")", "")),
+        node: n,
+      },
+    })),
+    ...graph.edges
+      // An edge whose endpoint is hidden would otherwise resurrect that node.
+      .filter((e) => present.has(e.from_space) && present.has(e.to_space))
+      .map((e, i) => ({
+        group: "edges",
+        data: {
+          id: `e${i}`,
+          source: e.from_space,
+          target: e.to_space,
+          width: 2 + 4 * Math.sqrt(e.weight / maxWeight),
+          style: e.inferred ? "dashed" : "solid",
+          kind: e.primary_edge_type || "CALLS_REMOTE",
+          edge: e,
+        },
+      })),
+  ];
+}
+
+function drawMap() {
+  const graph = state.graph;
+  const host = $("map");
+  if (!graph || !graph.nodes.length) {
+    if (state.cy) { state.cy.destroy(); state.cy = null; }
+    host.innerHTML = "";
+    return;
+  }
+
+  const ink = cssVar("--ink");
+  const ink2 = cssVar("--ink-2");
+  const stroke = cssVar("--edge-stroke");
+  const surface = cssVar("--surface");
+  const labelAll = $("labels-all").checked;
+
+  if (state.cy) state.cy.destroy();
+  const cy = cytoscape({
+    container: host,
+    elements: graphElements(graph),
+    // Wheel zoom and drag-to-pan are the library's defaults; the bounds only stop
+    // a stray gesture throwing the corpus off screen.
+    minZoom: 0.2,
+    maxZoom: 4,
+    // Off: selecting a box of nodes has no meaning in a read-only view, and it
+    // competes with drag-to-pan for the same gesture.
+    boxSelectionEnabled: false,
+    style: [
+      { selector: "node", style: {
+        "background-color": "data(fill)",
+        width: "data(diameter)",
+        height: "data(diameter)",
+        "border-width": 2,
+        "border-color": surface,
+        label: labelAll ? "data(label)" : "",
+        "font-size": 10,
+        "font-family": "system-ui, -apple-system, 'Segoe UI', sans-serif",
+        color: ink2,
+        "text-valign": "bottom",
+        "text-margin-y": 4,
+        "text-background-color": surface,
+        "text-background-opacity": 0.75,
+        "text-background-padding": 2,
+      }},
+      // Degree >= 6 is a hub; its name is always worth the ink.
+      { selector: "node[degree >= 6]", style: { label: "data(label)" } },
+      { selector: "edge", style: {
+        width: "data(width)",
+        "line-color": stroke,
+        "line-style": "data(style)",
+        "curve-style": "bezier",
+        "target-arrow-color": stroke,
+        "target-arrow-shape": "triangle",
+        "arrow-scale": 0.8,
+      }},
+      // An HTTP call and a shared-library import are different relationships, and
+      // 40 of the corpus's 129 pairs are imports. Drawing both in one grey said
+      // every one of them was a service call.
+      { selector: 'edge[kind = "IMPORTS"]', style: {
+        "line-color": cssVar("--cat-5"),
+        "target-arrow-color": cssVar("--cat-5"),
+      }},
+      // Hover: the neighbourhood stays lit and everything else recedes, which is
+      // what the previous dim/hot pass did by hand.
+      { selector: ".faded", style: { opacity: 0.12 } },
+      { selector: ".lit", style: { "line-color": ink, "target-arrow-color": ink } },
+      { selector: "node.lit", style: { "border-color": ink, label: "data(label)", color: ink } },
+      // Selected (a find hit, or a tap in a solo window): a heavy ink ring and
+      // the label, always - weight and text, so it reads without colour. The fill
+      // is restated because the library's own `:selected` default would paint it
+      // blue and erase the fan-out encoding.
+      { selector: "node:selected", style: {
+        "background-color": "data(fill)",
+        "border-width": 4, "border-color": ink,
+        label: "data(label)", color: ink, "font-weight": 600, "z-index": 10,
+      }},
+    ],
+    // No layout here: `preset` leaves positions alone so the two populations can
+    // be placed separately below.
+    layout: { name: "preset" },
+  });
+  state.cy = cy;
+
+  layoutInTwoPopulations(cy);
+  wireMapInteraction(cy);
+  applyMapSelection(false);
+}
+
+// An edgeless space has no spring to hold it, so including the 6 of them in the
+// force pass inflates the bounding box and `fit` then shrinks the connected core.
+function layoutInTwoPopulations(cy) {
+  const isolated = cy.nodes().filter((n) => n.degree(false) === 0);
+  const connected = cy.nodes().difference(isolated);
+
+  const finish = () => {
+    if (isolated.length) shelveIsolated(cy, connected, isolated);
+    cy.fit(undefined, 30);
+  };
+
+  if (!connected.length) { finish(); return; }
+
+  // The edges have to be in the collection too: a force layout over bare nodes has
+  // no springs at all and degenerates into rows.
+  const core = connected.union(connected.edgesWith(connected));
+  const layout = core.layout({
+    name: "cose",
+    animate: false,
+    randomize: false,
+    // Tuned against the 47-space corpus: the connected core is 41 of them, so
+    // under-repulsion buries the hub labels in each other.
+    nodeRepulsion: 14000,
+    idealEdgeLength: 145,
+    padding: 30,
+    nodeDimensionsIncludeLabels: true,
+  });
+  layout.one("layoutstop", finish);
+  layout.run();
+}
+
+function shelveIsolated(cy, connected, isolated) {
+  const box = connected.length
+    ? connected.boundingBox()
+    : { x1: 0, x2: 600, y2: 0 };
+  const gap = 46;
+  const perRow = Math.max(1, Math.floor((box.x2 - box.x1) / gap) || isolated.length);
+  isolated.sort((a, b) => a.id().localeCompare(b.id())).forEach((node, i) => {
+    node.position({
+      x: box.x1 + (i % perRow) * gap,
+      y: box.y2 + 70 + Math.floor(i / perRow) * gap,
+    });
+  });
+}
+
+// Hover explains, tap drills into the space.
+function wireMapInteraction(cy) {
+  const tip = $("tip");
+  const hide = () => { tip.hidden = true; };
+
+  const place = (event) => {
+    const box = $("map").getBoundingClientRect();
+    const x = event.originalEvent.clientX - box.left + 14;
+    const y = event.originalEvent.clientY - box.top + 14;
+    tip.style.left = Math.min(x, box.width - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.min(y, box.height - tip.offsetHeight - 8) + "px";
+  };
+
+  cy.on("mouseover", "node", (event) => {
+    const node = event.target;
+    const n = node.data("node");
+    cy.elements().addClass("faded");
+    node.closedNeighborhood().removeClass("faded").addClass("lit");
+    tip.innerHTML =
+      `<b>${esc(n.space_id)}</b><br>` +
+      `${n.fan_out} space(s) called, ${n.fan_in} calling in<br>` +
+      `${n.outbound_edges} out / ${n.inbound_edges} in` +
+      (n.pending_edges ? `, ${n.pending_edges} pending` : "") + `<br>` +
+      (n.ingested
+        ? `<span class="muted">${n.component_count ?? "?"} components, ` +
+          `${esc((n.last_commit_sha || "").slice(0, 8))}</span>`
+        : `<span class="pill warn">not ingested</span>`) +
+      `<br><span class="muted">${SOLO ? "click to select this space" : "click to open this space"}</span>`;
+    tip.hidden = false;
+    place(event);
+  });
+
+  cy.on("mouseover", "edge", (event) => {
+    const edge = event.target;
+    const e = edge.data("edge");
+    cy.elements().addClass("faded");
+    edge.connectedNodes().add(edge).removeClass("faded").addClass("lit");
+    tip.innerHTML =
+      `<b>${esc(e.from_space)} &rarr; ${esc(e.to_space)}</b><br>` +
+      `${e.weight} CALLS_REMOTE edge(s), ${e.distinct_targets} distinct target(s)<br>` +
+      `provenance ${esc(e.sources.join(", "))}, min confidence ${e.min_confidence}` +
+      (e.evidence.length
+        ? `<br><span class="muted mono">${esc(e.evidence[0])}</span>` : "");
+    tip.hidden = false;
+    place(event);
+  });
+
+  cy.on("mousemove", "node, edge", place);
+  cy.on("mouseout", "node, edge", () => {
+    litSelection(cy);
+    hide();
+  });
+  // A drag is a pan or a node move, not a hover; leaving the tooltip pinned mid-drag
+  // parks it over the thing being dragged.
+  cy.on("pan zoom drag", hide);
+
+  cy.on("tap", "node", (event) => {
+    const spaceId = event.target.id();
+    hide();
+    // A solo window has nowhere to navigate to, so a tap selects, as a find hit does.
+    if (SOLO) { selectMapNode(spaceId, null); return; }
+    // The library marks the tapped node selected on its own; recording it keeps
+    // the ring and the status line in step when the user comes back to the map.
+    state.mapSelected = { spaceId, hit: null };
+    applyMapSelection(false);
+    $("space-pick").value = spaceId;
+    select("space");
+    run(() => loadSpace(spaceId), { label: "Loading space" });
+  });
+
+  // Tapping the background clears the hover state left by a touch device, which
+  // never fires mouseout - and, as the library itself deselects on that tap,
+  // clears the selection with it so the status line does not outlive the ring.
+  cy.on("tap", (event) => {
+    if (event.target === cy) { selectMapNode(null); hide(); }
+  });
+}
+
+function fitMap() {
+  if (state.cy) state.cy.fit(undefined, 30);
+}
+
+// Hover and selection share the faded/lit treatment: when a hover ends, the
+// selected space's neighbourhood comes back rather than the whole map.
+function litSelection(cy) {
+  cy.elements().removeClass("faded lit");
+  const selected = cy.nodes(":selected");
+  if (!selected.length) return;
+  cy.elements().addClass("faded");
+  selected.closedNeighborhood().removeClass("faded").addClass("lit");
+}
+
+// Select one space on the map. `hit` is the component the user was looking for
+// when a component led here; the status line then names it, because a map of
+// spaces can only ever point at the space that holds it. An edgeless space hidden
+// by the filter is brought back rather than reported missing - the user asked for
+// it by name.
+function selectMapNode(spaceId, hit) {
+  state.mapSelected = spaceId ? { spaceId, hit: hit || null } : null;
+  const onMap = state.graph && state.graph.nodes.some((n) => n.space_id === spaceId);
+  if (spaceId && state.cy && onMap && !state.cy.$id(spaceId).length
+      && $("hide-isolated").checked) {
+    $("hide-isolated").checked = false;
+    drawMap();
+  }
+  applyMapSelection(true);
+}
+
+function applyMapSelection(animate) {
+  const cy = state.cy;
+  const status = $("map-selected");
+  const picked = state.mapSelected;
+  if (!cy || !picked) {
+    if (cy) { cy.elements().unselect(); litSelection(cy); }
+    status.innerHTML = "";
+    return;
+  }
+  const node = cy.$id(picked.spaceId);
+  cy.elements().unselect();
+  if (!node.length) {
+    // Two different absences: filtered out by "hide spaces with no edges" (the
+    // user can bring it back), or a space this hyperspace does not hold.
+    const member = state.graph.nodes.some((n) => n.space_id === picked.spaceId);
+    litSelection(cy);
+    status.innerHTML =
+      `<span class="pill warn">${member ? "hidden" : "not on this map"}</span> ` +
+      `<span class="muted">${esc(picked.spaceId)} ` +
+      (member ? "has no edges and the filter hides it" : "is not in this hyperspace") +
+      `</span>`;
+    return;
+  }
+  node.select();
+  litSelection(cy);
+  const hit = picked.hit;
+  status.innerHTML =
+    (hit
+      ? `<span class="mono">${esc(hit.qualified_name)}</span> ` +
+        `<span class="muted">${esc(hit.type)} in</span> `
+      : "") +
+    `<b>${esc(picked.spaceId)}</b> ` +
+    `<button class="link" id="map-unselect">clear</button>`;
+  if (animate) {
+    cy.animate(
+      { center: { eles: node }, zoom: Math.max(cy.zoom(), 1.2) },
+      { duration: 250 },
+    );
+  }
+}
+
+// Find a space or a component on the map. Spaces match on their id, locally;
+// components go through the keyword engine, scoped to this hyperspace's members
+// so a hit always has a node to land on. The first match is selected at once -
+// the common case is one intended target - and the rest are offered to pick from.
+async function findOnMap() {
+  const query = $("map-q").value.trim();
+  const picks = $("map-picks");
+  if (!query || !state.graph) { picks.hidden = true; return; }
+  const needle = query.toLowerCase();
+  const members = state.graph.nodes.map((n) => n.space_id);
+  const spaceRows = members
+    .filter((id) => id.toLowerCase().includes(needle))
+    .sort((a, b) => a.localeCompare(b))
+    .map((id) => ({ spaceId: id, hit: null }));
+  // An error envelope (unknown space, dark index) yields no component rows
+  // rather than throwing; the space-name matches above still stand.
+  const envelope = await callSearchTool(
+    "/api/search/components?q=" + encodeURIComponent(query) + "&limit=20" +
+    members.map((id) => "&space_id=" + encodeURIComponent(id)).join(""),
+  );
+  const truncated = Boolean(envelope.result && envelope.result.truncated);
+  const componentRows = toolRows(envelope)
+    .filter((c) => members.includes(c.space_id))
+    .map((c) => ({ spaceId: c.space_id, hit: c }));
+  state.mapPicks = [...spaceRows, ...componentRows];
+
+  if (!state.mapPicks.length) {
+    picks.innerHTML =
+      `<div class="head"><span>No match for ${esc(query)}</span>` +
+      `<button class="link" id="map-picks-close">close</button></div>`;
+    picks.hidden = false;
+    selectMapNode(null);
+    return;
+  }
+  picks.innerHTML =
+    `<div class="head"><span>${state.mapPicks.length} match(es)` +
+    `${truncated ? ", more exist - narrow the query" : ""}</span>` +
+    `<button class="link" id="map-picks-close">close</button></div>` +
+    state.mapPicks.map((row, i) =>
+      `<button class="pick" role="option" data-pick="${i}">` +
+      (row.hit
+        ? `<span class="mono">${esc(row.hit.qualified_name)}</span> ` +
+          `<span class="where">${esc(row.hit.type)} &middot; ${esc(row.spaceId)}</span>`
+        : `<b>${esc(row.spaceId)}</b> <span class="where">space</span>`) +
+      `</button>`).join("");
+  picks.hidden = false;
+  pickOnMap(0);
+}
+
+function pickOnMap(index) {
+  const row = state.mapPicks[index];
+  if (!row) return;
+  $("map-picks").querySelectorAll("[data-pick]").forEach((el) =>
+    el.setAttribute("aria-selected", Number(el.dataset.pick) === index ? "true" : "false"));
+  selectMapNode(row.spaceId, row.hit);
+}
+
+
+// (iii) space detail
+
+async function loadSpaces() {
+  const data = await api("/api/spaces");
+  state.spaces = data.spaces;
+  const options = state.spaces
+    .map((s) => `<option value="${esc(s.space_id)}">${esc(s.space_id)}</option>`).join("");
+  $("space-pick").innerHTML = options || `<option value="">(none)</option>`;
+  $("inv-space").innerHTML = `<option value="">all</option>` + options;
+}
+
+async function loadSpace(spaceId) {
+  const id = spaceId || $("space-pick").value;
+  if (!id) {
+    $("space-body").innerHTML = `<p class="muted">No spaces ingested yet.</p>`;
+    return;
+  }
+  const data = await api(`/api/spaces/${encodeURIComponent(id)}`);
+  state.space = data;
+  // Forced-draw is a per-space decision: carrying it to the next space would
+  // silently draw a graph the guard exists to refuse.
+  state.spaceGraphForced = false;
+
+  const counts = data.counts;
+  const tiles =
+    tile("Components", counts.components, Object.entries(counts.by_language)
+      .map(([k, v]) => `${k} ${v}`).join(" · ")) +
+    EDGE_TYPES.map((t) => tile(t, counts.edges[t],
+      data.edges_truncated[t] ? "truncated" : "")).join("") +
+    tile("Called by", counts.inbound_caller_spaces, "spaces, from inbound/");
+
+  const overview = data.overview
+    ? `<div class="card"><h2>Overview</h2>
+         <p class="sub">Generated prose - weight it below the parsed structure.
+           <span class="pill">source ${esc(data.overview.source)}</span>
+           <span class="pill">commit ${esc((data.overview.commit_sha || "").slice(0, 8))}</span></p>
+         <div>${esc(data.overview.content).replace(/\n/g, "<br>")}</div></div>`
+    : `<div class="card"><h2>Overview</h2><p class="muted">No overview.md for this
+         space. Every space is meant to have one, so this space is missing its only
+         coarse-grained entry point.</p></div>`;
+
+  const edgeSections = EDGE_TYPES.map((type) => {
+    const rows = data.edges[type] || [];
+    const extra = type === "CALLS_REMOTE"
+      ? [
+          { label: "Target space", cell: (e) => spaceLink(e.to_space) },
+          { label: "State", cell: (e) => e.pending
+              ? `<span class="pill warn">pending</span>`
+              : `<span class="pill ok">resolved</span>` },
+          { label: "Confidence", num: true, cell: (e) => e.confidence },
+        ]
+      : [{ label: "Target resolved", cell: (e) => e.to_resolved
+            ? `<span class="pill ok">yes</span>`
+            : `<span class="pill warn">no</span>` }];
+    return `<div class="card"><h2>${badge(type)} ${rows.length} edge(s)</h2>` +
+      (type === "INHERITS"
+        ? `<p class="sub">Stored unresolved: the knowledge base persists
+             INHERITS only as a raw extracted edge, so the target is the
+             superclass symbol as written in the source and is linked only when
+             that symbol is already a component id.</p>` : "") +
+      table([
+        { label: "From", cell: (e) =>
+            `<span class="mono">${esc(e.from_name || e.from_id)}</span>` },
+        { label: "To", cell: (e) =>
+            `<span class="mono">${esc(e.to_name || e.to_id || "(pending)")}</span>` },
+        ...extra,
+      ], rows) + `</div>`;
+  }).join("");
+
+  $("space-body").innerHTML =
+    `<div class="tiles">${tiles}</div>
+     <div class="card">
+       <h2>${esc(data.space_id)}</h2>
+       <p class="sub mono">${esc(data.repo_url || "")} @ ${esc((data.commit_sha || "").slice(0, 12))}</p>
+       <p class="muted">Ingest ${esc(data.status.ingest_status || "unknown")}
+         ${data.status.last_ingested_at ? "at " + esc(data.status.last_ingested_at) : ""}
+         ${data.status.error_message ? `<span class="pill bad">${esc(data.status.error_message)}</span>` : ""}</p>
+     </div>
+     ${overview}
+     <div class="card">
+       <h2>Components</h2>
+       ${data.components_truncated ? `<p class="sub">Showing the first ${data.components.length}.</p>` : ""}
+       ${table([
+         { label: "Type", cell: (c) => esc(c.type) },
+         { label: "Name", cell: (c) => componentLink(c) },
+         { label: "File", cell: (c) => wikiLink(c.file_path) },
+         { label: "Line", num: true, cell: (c) => c.start_line },
+         { label: "Language", cell: (c) => esc(c.language) },
+         { label: "Framework", cell: (c) =>
+             c.framework ? esc(c.framework) : `<span class="muted">-</span>` },
+       ], data.components)}
+     </div>
+     ${edgeSections}`;
+
+  drawSpaceGraph();
+}
+
+$("space-pick").addEventListener("change", () =>
+  run(() => loadSpace(), { label: "Loading space" }));
+$("space-graph-all").addEventListener("change", drawSpaceGraph);
+$("space-graph-fit").addEventListener("click", () => {
+  if (state.spaceCy) state.spaceCy.fit(undefined, 24);
+});
+
+// (iv) inventory
+
+async function loadInventory() {
+  const params = new URLSearchParams({
+    offset: String(state.invOffset), limit: "100",
+  });
+  if ($("inv-type").value) params.set("type", $("inv-type").value);
+  if ($("inv-space").value) params.set("space_id", $("inv-space").value);
+  const data = await api("/api/components?" + params);
+
+  state.invTotal = data.total;
+  $("inv-range").textContent = data.total
+    ? `${data.offset + 1}-${data.offset + data.returned} of ${data.total} ` +
+      `(read ${data.space_reads} space${data.space_reads === 1 ? "" : "s"})`
+    : "no components";
+  $("inv-prev").disabled = data.offset === 0;
+  $("inv-next").disabled = data.offset + data.returned >= data.total;
+
+  $("inv-table").innerHTML = table([
+    { label: "Space", cell: (c) => spaceLink(c.space_id) },
+    { label: "Type", cell: (c) => esc(c.type) },
+    { label: "Name", cell: (c) => componentLink(c) },
+    { label: "File", cell: (c) => wikiLink(c.file_path) },
+    { label: "Line", num: true, cell: (c) => c.start_line },
+    { label: "Language", cell: (c) => esc(c.language) },
+  ], data.components);
+}
+
+$("inv-prev").addEventListener("click", () => {
+  state.invOffset = Math.max(0, state.invOffset - 100);
+  run(loadInventory, { label: "Loading components" });
+});
+$("inv-next").addEventListener("click", () => {
+  state.invOffset += 100;
+  run(loadInventory, { label: "Loading components" });
+});
+for (const id of ["inv-type", "inv-space"]) {
+  $(id).addEventListener("change", () => {
+    state.invOffset = 0;
+    run(loadInventory, { label: "Loading components" });
+  });
+}
+
+// Edge colour is the edge type, in the same four slots the badges use. Node shape
+// is the component type - shape, not a second colour scale, because those slots are
+// already spent. An unresolved target is dashed and muted, never drawn as held.
+
+const NODE_SHAPES = {
+  class: "round-rectangle",
+  interface: "diamond",
+  route: "round-tag",
+  method: "ellipse",
+  function: "ellipse",
+  // A page is a rectangle; a collection wears the route's tag shape
+  // (and styling, in drawSpaceGraph) because it plays the same part - where a
+  // reader enters the space - and the two types never share a graph.
+  document: "rectangle",
+  collection: "round-tag",
+};
+
+//: Past this the layout locks the tab up - ts-ui-dashboard is 1,515 linked
+//: components over 2,908 edges - so the graph is offered rather than drawn.
+const SPACE_GRAPH_MAX_NODES = 400;
+
+function spaceGraphElements(data, includeUnconnected) {
+  const byId = new Map(data.components.map((c) => [c.id, c]));
+  const edges = [];
+  const referenced = new Set();
+
+  EDGE_TYPES.forEach((edgeType) => {
+    (data.edges[edgeType] || []).forEach((edge, i) => {
+      // An unresolved target has no id: key the ghost by the symbol as written, so
+      // twenty classes extending JpaRepository share one node instead of twenty.
+      const targetId = edge.to_id || `unresolved:${edgeType}:${edge.to_name}`;
+      referenced.add(edge.from_id);
+      referenced.add(targetId);
+      edges.push({
+        group: "edges",
+        data: {
+          id: `${edgeType}-${i}`,
+          source: edge.from_id,
+          target: targetId,
+          edgeType,
+          resolved: !!edge.to_id,
+          edge,
+        },
+      });
+    });
+  });
+
+  const nodes = [];
+  const seen = new Set();
+  const push = (id, label, type, kind, component) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    nodes.push({ group: "nodes", data: {
+      id, label, type: type || "unknown", kind,
+      shape: NODE_SHAPES[type] || "ellipse",
+      component: component || null,
+    }});
+  };
+
+  for (const id of referenced) {
+    const own = byId.get(id);
+    if (own) { push(id, own.name || own.qualified_name, own.type, "own", own); continue; }
+    if (id.startsWith("unresolved:")) {
+      push(id, id.split(":").slice(2).join(":"), "unknown", "unresolved");
+    } else {
+      // Resolved, but in another space: named and linked, not opened.
+      push(id, id.split("::").slice(1).join("::"), "unknown", "external");
+    }
+  }
+  if (includeUnconnected) {
+    for (const c of data.components) {
+      push(c.id, c.name || c.qualified_name, c.type, "own", c);
+    }
+  }
+
+  // A ghost or external node is only meaningful with its edge, so nodes are always
+  // derived from the edge set - never the other way round.
+  const present = new Set(nodes.map((n) => n.data.id));
+  return [...nodes, ...edges.filter((e) =>
+    present.has(e.data.source) && present.has(e.data.target))];
+}
+
+function drawSpaceGraph() {
+  const data = state.space;
+  const host = $("space-graph");
+  if (!host || !data) return;
+
+  const includeUnconnected = $("space-graph-all").checked;
+  const elements = spaceGraphElements(data, includeUnconnected);
+  const nodeCount = elements.filter((e) => e.group === "nodes").length;
+  const edgeCount = elements.length - nodeCount;
+
+  const note = $("space-graph-note");
+  if (state.spaceCy) { state.spaceCy.destroy(); state.spaceCy = null; }
+
+  if (!nodeCount) {
+    host.innerHTML = "";
+    note.textContent = "No intra-space edges to draw. The tables below are the whole answer.";
+    return;
+  }
+  if (nodeCount > SPACE_GRAPH_MAX_NODES && !state.spaceGraphForced) {
+    host.innerHTML = "";
+    note.innerHTML =
+      `${nodeCount} components and ${edgeCount} edges - past the ${SPACE_GRAPH_MAX_NODES}` +
+      ` this draws without locking the tab up. ` +
+      `<button class="link" id="space-graph-force">Draw it anyway</button>`;
+    $("space-graph-force").addEventListener("click", () => {
+      state.spaceGraphForced = true;
+      run(async () => drawSpaceGraph(), { label: "Drawing graph" });
+    });
+    return;
+  }
+  note.textContent = `${nodeCount} component(s), ${edgeCount} edge(s)`;
+
+  const surface = cssVar("--surface");
+  const ink = cssVar("--ink");
+  const ink2 = cssVar("--ink-2");
+  const muted = cssVar("--muted");
+
+  const cy = cytoscape({
+    container: host,
+    elements,
+    minZoom: 0.15,
+    maxZoom: 4,
+    boxSelectionEnabled: false,
+    style: [
+      { selector: "node", style: {
+        shape: "data(shape)",
+        "background-color": cssVar("--seq-2"),
+        width: 16, height: 16,
+        "border-width": 2, "border-color": surface,
+        // Labels are opt-in past a certain density (see `labelsByZoom`): 139
+        // component names at fit-zoom overlap into a grey smear that hides the
+        // structure the graph exists to show.
+        label: "data(label)", "font-size": 9,
+        "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
+        color: ink2, "text-valign": "bottom", "text-margin-y": 3,
+        "text-background-color": surface, "text-background-opacity": 0.75,
+        "text-background-padding": 2,
+        "text-max-width": 120, "text-wrap": "ellipsis",
+      }},
+      // A route is where traffic enters the space, so it reads first. A
+      // collection is the doc space's counterpart - where a reader enters.
+      { selector: 'node[type = "route"], node[type = "collection"]', style: {
+        "background-color": cssVar("--cat-3"), width: 22, height: 22 }},
+      { selector: 'node[type = "class"], node[type = "interface"]', style: {
+        "background-color": cssVar("--seq-4"), width: 20, height: 20 }},
+      // Not ours: shown because an edge points at it, styled so it cannot be
+      // mistaken for something this space holds.
+      { selector: 'node[kind = "unresolved"]', style: {
+        "background-opacity": 0, "border-color": muted,
+        "border-style": "dashed", color: muted, width: 14, height: 14 }},
+      { selector: 'node[kind = "external"]', style: {
+        "background-color": cssVar("--cat-4"), "border-style": "dashed",
+        "border-color": muted, width: 18, height: 18 }},
+
+      { selector: "edge", style: {
+        width: 1.6, "curve-style": "bezier",
+        "target-arrow-shape": "triangle", "arrow-scale": 0.7,
+        opacity: 0.85,
+      }},
+      // The same slots, per type, as the edge-type badges - via EDGE_SLOTS,
+      // not index arithmetic: ten types share five validated slots by role.
+      ...EDGE_TYPES.map((t) => ({
+        selector: `edge[edgeType = "${t}"]`,
+        style: {
+          "line-color": cssVar(`--cat-${EDGE_SLOTS[t]}`),
+          "target-arrow-color": cssVar(`--cat-${EDGE_SLOTS[t]}`),
+        },
+      })),
+      { selector: 'edge[?resolved = false], edge[resolved = false]', style: {
+        "line-style": "dashed" }},
+
+      { selector: ".faded", style: { opacity: 0.1 } },
+      // Hovering is the other way to read a name, so a lit node always shows its
+      // label whatever the zoom.
+      { selector: "node.lit", style: {
+        "border-color": ink, color: ink, label: "data(label)", "z-index": 10 }},
+      { selector: "node.quiet", style: { label: "" } },
+    ],
+    layout: {
+      name: "cose", animate: false, randomize: false,
+      // Compact deliberately. A space's graph is an order of magnitude denser than
+      // the cross-repo map (139 components vs 47 spaces), and a spread-out layout
+      // fits at 0.25 zoom - which shrinks a 16px node to 4px and hides the
+      // structure. Tighter spacing keeps fit-zoom near 1, where nodes are legible.
+      nodeRepulsion: 3200, idealEdgeLength: 42,
+      padding: 16,
+      // Off, unlike the map: labels are hidden at fit-zoom here, so reserving room
+      // for text nobody is shown just inflates the layout.
+      nodeDimensionsIncludeLabels: false,
+    },
+  });
+  state.spaceCy = cy;
+  labelsByZoom(cy, nodeCount);
+  wireSpaceGraphInteraction(cy);
+}
+
+// Past the threshold, labels appear on zoom rather than smearing over each other
+// at fit-zoom. Hover names a node regardless, via the `.lit` rule.
+function labelsByZoom(cy, nodeCount, threshold = 60, showAbove = 1.15) {
+  if (nodeCount <= threshold) return;
+  const apply = () => {
+    const quiet = cy.zoom() < showAbove;
+    cy.batch(() => {
+      cy.nodes().forEach((n) => n.toggleClass("quiet", quiet));
+    });
+  };
+  cy.on("zoom", apply);
+  apply();
+}
+
+function wireSpaceGraphInteraction(cy) {
+  const tip = $("space-tip");
+  const hide = () => { tip.hidden = true; };
+  const place = (event) => {
+    const box = $("space-graph").getBoundingClientRect();
+    const x = event.originalEvent.clientX - box.left + 14;
+    const y = event.originalEvent.clientY - box.top + 14;
+    tip.style.left = Math.min(x, box.width - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.min(y, box.height - tip.offsetHeight - 8) + "px";
+  };
+
+  cy.on("mouseover", "node", (event) => {
+    const node = event.target;
+    const d = node.data();
+    cy.elements().addClass("faded");
+    node.closedNeighborhood().removeClass("faded").addClass("lit");
+    const c = d.component;
+    tip.innerHTML = d.kind === "own"
+      ? `<b class="mono">${esc(c.qualified_name)}</b><br>` +
+        `${esc(c.type)} in ${esc(c.language)}<br>` +
+        `<span class="muted mono">${esc(c.file_path)}${c.start_line ? ":" + c.start_line : ""}</span>` +
+        `<br><span class="muted">click for its call graph</span>`
+      : d.kind === "external"
+        ? `<b class="mono">${esc(d.label)}</b><br><span class="pill warn">another space</span>` +
+          `<br><span class="muted">click for its call graph</span>`
+        : `<b class="mono">${esc(d.label)}</b><br>` +
+          `<span class="pill">not held here</span><br>` +
+          `<span class="muted">the symbol as written; this space does not hold it</span>`;
+    tip.hidden = false;
+    place(event);
+  });
+
+  cy.on("mouseover", "edge", (event) => {
+    const edge = event.target;
+    const d = edge.data();
+    cy.elements().addClass("faded");
+    edge.connectedNodes().add(edge).removeClass("faded").addClass("lit");
+    tip.innerHTML =
+      `<b>${esc(d.edgeType)}</b>${d.resolved ? "" : ` <span class="pill">unresolved target</span>`}<br>` +
+      `<span class="mono">${esc(d.edge.from_name)}</span><br>` +
+      `<span class="muted">&rarr;</span> <span class="mono">${esc(d.edge.to_name)}</span>`;
+    tip.hidden = false;
+    place(event);
+  });
+
+  cy.on("mousemove", "node, edge", place);
+  cy.on("mouseout", "node, edge", () => {
+    cy.elements().removeClass("faded lit");
+    hide();
+  });
+  cy.on("pan zoom drag", hide);
+
+  // Only a real component id opens: a ghost node names a symbol nothing holds.
+  cy.on("tap", "node", (event) => {
+    const d = event.target.data();
+    if (d.kind === "unresolved") return;
+    hide();
+    openComponent(d.id);
+  });
+  cy.on("tap", (event) => {
+    if (event.target === cy) { cy.elements().removeClass("faded lit"); hide(); }
+  });
+}
+
+// (vii) component detail: the call graph
+
+function componentLink(component) {
+  const id = component.id || component;
+  const label = component.qualified_name || id;
+  return `<button class="link mono" data-component="${esc(id)}">${esc(label)}</button>`;
+}
+
+// Delegated, because component links are rendered into five different tables.
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-component]");
+  if (!target) return;
+  openComponent(target.dataset.component);
+});
+
+function openComponent(componentId) {
+  select("component");
+  run(() => loadComponent(componentId), { label: "Loading component" });
+}
+
+async function loadComponent(componentId) {
+  // encodeURIComponent, not encodeURI: a component id carries a `#` discriminator
+  // (`...distributeSeat#2:90dc49`), which encodeURI leaves alone - so the browser
+  // would treat the rest as a fragment and send a truncated path.
+  const data = await api("/api/components/" + encodeURIComponent(componentId));
+  const c = data.component;
+  const n = data.counts;
+
+  // Callers first. The whole point of this view is the reverse direction, and
+  // putting what-it-calls on top would bury it.
+  const sections = [
+    {
+      title: "Called by (same space)",
+      note: "from this space's reverse index",
+      rows: data.called_by,
+      columns: [
+        { label: "Type", cell: (r) => esc(r.type || "-") },
+        { label: "Caller", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+        { label: "File", cell: (r) => wikiLink(r.file_path || "-") },
+      ],
+    },
+    {
+      title: "Called by (other spaces)",
+      note: "from the inbound fragments those spaces wrote",
+      rows: data.called_by_remote,
+      columns: [
+        { label: "Space", cell: (r) => spaceLink(r.from_space) },
+        { label: "Caller", cell: (r) => componentLink({ id: r.from_id }) },
+        { label: "Provenance", cell: (r) => provenance(r) },
+        { label: "Evidence", cell: (r) =>
+            r.evidence ? `<span class="muted mono">${esc(r.evidence)}</span>`
+                       : `<span class="muted">-</span>` },
+      ],
+    },
+    {
+      title: "Calls out (same space)",
+      note: "resolved CALLS adjacency",
+      rows: data.calls_out,
+      columns: [
+        { label: "Type", cell: (r) => esc(r.type || "-") },
+        { label: "Callee", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+        { label: "File", cell: (r) => wikiLink(r.file_path || "-") },
+      ],
+    },
+    {
+      title: "Calls out (other spaces)",
+      note: "this space's own edge shard",
+      rows: data.calls_remote,
+      columns: [
+        { label: "Space", cell: (r) => r.pending
+            ? `<span class="pill warn">pending</span>` : spaceLink(r.to_space) },
+        { label: "Target", cell: (r) => r.to_id
+            ? componentLink({ id: r.to_id })
+            : `<span class="muted">not ingested yet</span>` },
+        { label: "Looking for", cell: (r) => r.match
+            ? `<span class="muted mono">${esc(matchText(r.match))}</span>`
+            : `<span class="muted">-</span>` },
+        { label: "Provenance", cell: (r) => provenance(r) },
+      ],
+    },
+    // The component's place in the doc tree - parent, children, and the
+    // DESCRIBED_BY pair - so the tree is walkable from any page without
+    // returning to the space graph. Same-space resolved refs, the Calls out
+    // (same space) column shapes.
+    {
+      title: "Contained by",
+      note: "CONTAINS, inbound: the parent this component hangs under",
+      rows: data.contained_by,
+      columns: [
+        { label: "Type", cell: (r) => esc(r.type || "-") },
+        { label: "Parent", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+        { label: "File", cell: (r) => wikiLink(r.file_path || "-") },
+      ],
+    },
+    {
+      title: "Contains",
+      note: "CONTAINS, outbound: the pages under this one, in sibling order",
+      rows: data.contains,
+      columns: [
+        { label: "Type", cell: (r) => esc(r.type || "-") },
+        { label: "Child", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+        { label: "File", cell: (r) => wikiLink(r.file_path || "-") },
+      ],
+    },
+    {
+      title: "Described by",
+      note: "DESCRIBED_BY: this collection's description, a component of its own - not to be read as documented-by, which is prose about code",
+      rows: data.described_by,
+      columns: [
+        { label: "Description", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+      ],
+    },
+    {
+      title: "Describes",
+      note: "DESCRIBED_BY, inbound: the collection this description belongs to",
+      rows: data.describes,
+      columns: [
+        { label: "Collection", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+      ],
+    },
+    // The four doc buckets. The API always returned them; before they were
+    // rendered, a route's documenting pages and a page's targets were
+    // fetched on every view and shown on none. Same column shapes as the
+    // remote-call sections above, inbound before outbound like the rest.
+    {
+      title: "Documented by",
+      note: "pages about this component - DOCUMENTS edges, plus the operator's declared space-level associations",
+      rows: data.documented_by,
+      columns: [
+        { label: "Space", cell: (r) => spaceLink(r.from_space) },
+        { label: "Page", cell: (r) => componentLink({ id: r.from_id }) },
+        // A declared association is a human label about the whole space, not an
+        // edge - labelled apart rather than badged as one.
+        { label: "Link", cell: (r) => r.edge_type === "DOCUMENTED_BY"
+            ? `<span class="pill">declared, space-level</span>`
+            : badge(r.edge_type) },
+        { label: "Provenance", cell: (r) => provenance(r) },
+        { label: "Evidence", cell: (r) =>
+            r.evidence ? `<span class="muted mono">${esc(r.evidence)}</span>`
+                       : `<span class="muted">-</span>` },
+      ],
+    },
+    {
+      title: "Documents",
+      note: "the code this page asserts it documents - this space's own edge shard",
+      rows: data.documents,
+      columns: [
+        { label: "Space", cell: (r) => r.pending
+            ? `<span class="pill warn">pending</span>` : spaceLink(r.to_space) },
+        { label: "Target", cell: (r) => r.to_id
+            ? componentLink({ id: r.to_id })
+            : `<span class="muted">not ingested yet</span>` },
+        { label: "Looking for", cell: (r) => r.match
+            ? `<span class="muted mono">${esc(matchText(r.match))}</span>`
+            : `<span class="muted">-</span>` },
+        { label: "Provenance", cell: (r) => provenance(r) },
+      ],
+    },
+    {
+      title: "Referenced by (other wikis)",
+      note: "pages elsewhere that link this page - from the inbound fragments those spaces wrote",
+      rows: data.referenced_by,
+      columns: [
+        { label: "Space", cell: (r) => spaceLink(r.from_space) },
+        { label: "Page", cell: (r) => componentLink({ id: r.from_id }) },
+        { label: "Provenance", cell: (r) => provenance(r) },
+        { label: "Evidence", cell: (r) =>
+            r.evidence ? `<span class="muted mono">${esc(r.evidence)}</span>`
+                       : `<span class="muted">-</span>` },
+      ],
+    },
+    {
+      title: "References (other wikis)",
+      note: "pages elsewhere this page links - this space's own edge shard",
+      rows: data.references,
+      columns: [
+        { label: "Space", cell: (r) => r.pending
+            ? `<span class="pill warn">pending</span>` : spaceLink(r.to_space) },
+        { label: "Target", cell: (r) => r.to_id
+            ? componentLink({ id: r.to_id })
+            : `<span class="muted">not ingested yet</span>` },
+        { label: "Looking for", cell: (r) => r.match
+            ? `<span class="muted mono">${esc(matchText(r.match))}</span>`
+            : `<span class="muted">-</span>` },
+        { label: "Provenance", cell: (r) => provenance(r) },
+      ],
+    },
+    {
+      title: "Handles",
+      note: "HANDLED_BY: the route this component answers",
+      rows: data.handled_by,
+      columns: [
+        { label: "Route", cell: (r) => r.resolved
+            ? componentLink(r) : `<span class="mono">${esc(r.qualified_name)}</span>` },
+      ],
+    },
+    {
+      title: "Inherits",
+      note: "raw AST edge; the keyspace persists no resolved INHERITS adjacency",
+      rows: data.inherits,
+      columns: [
+        { label: "Supertype", cell: (r) => r.to_resolved
+            ? componentLink({ id: r.to_id })
+            : `<span class="mono">${esc(r.to_name)}</span>` },
+        { label: "Resolved", cell: (r) => r.to_resolved
+            ? `<span class="pill ok">component</span>`
+            : `<span class="pill">symbol as written</span>` },
+      ],
+    },
+  ];
+
+  $("component-body").innerHTML =
+    `<div class="tiles">` +
+      tile("Called by", n.called_by + n.called_by_remote,
+           `${n.called_by} here, ${n.called_by_remote} from other spaces`) +
+      tile("Calls out", n.calls_out + n.calls_remote,
+           `${n.calls_out} here, ${n.calls_remote} to other spaces`) +
+      tile("Doc links",
+           n.documented_by + n.documents + n.referenced_by + n.references,
+           `${n.documented_by} documenting, ${n.documents} documented, ` +
+           `${n.referenced_by + n.references} page refs`) +
+      tile("Space reads", data.space_reads, "objects opened for this view") +
+    `</div>` +
+    `<div class="card">
+       <h2 class="mono">${esc(c.qualified_name)}</h2>
+       <p class="sub">${esc(c.type)} in ${esc(c.language)} &middot;
+         ${spaceLink(data.space_id)} &middot;
+         ${wikiLink(c.file_path, c.start_line ? ":" + c.start_line : "")}</p>
+       ${c.signature ? `<p class="mono">${esc(c.signature)}</p>` : ""}
+       ${c.summary ? `<p>${esc(c.summary)}</p>` : ""}
+       ${c.docstring ? `<p class="muted">${esc(c.docstring)}</p>` : ""}
+     </div>` +
+    sections.map((section) =>
+      `<div class="card">
+         <h2>${esc(section.title)} <span class="pill">${section.rows.length}</span></h2>
+         <p class="sub">${esc(section.note)}</p>
+         ${table(section.columns, section.rows)}
+       </div>`).join("");
+}
+
+function provenance(row) {
+  if (row.source === "ast") return `<span class="pill ok">ast</span>`;
+  // A declared association carries `confidence: null` by design - a human label
+  // has nothing to score - so print nothing rather than the literal "null".
+  return `<span class="pill warn">${esc(row.source || "inferred")}</span>` +
+    (row.confidence == null ? "" : ` <span class="muted">${row.confidence}</span>`);
+}
+
+/** The contract a cross-space edge is waiting for, per its match template. */
+function matchText(match) {
+  if (match.mechanism === "http") {
+    return `${match.method} ${match.path}` + (match.service ? ` @ ${match.service}` : "");
+  }
+  if (match.mechanism === "symbol") return `${match.package}:${match.qualified_name}`;
+  if (match.mechanism === "topic") return `topic ${match.topic}`;
+  // A page reference: the target page id on a named site. Without this
+  // branch a pending doc reference rendered as raw JSON.
+  if (match.mechanism === "page") return `page ${match.page_id} @ ${match.site}`;
+  return JSON.stringify(match);
+}
+
+// (v) search: one box, three MCP tools, provenance per hit
+
+// The search box calls the MCP tools agents call, in-process, through one
+// admin endpoint per tool. Each table renders its tool's result exactly as it
+// came back - no merging, no re-ranking - so what a human sees for a query is
+// what an agent gets for it. Each endpoint also returns how long its tool call
+// took, which the line under the box reports per tool.
+
+//: A question about relationships that no search tool can answer - it is a
+//: traversal, not a ranking. Recognised only to point at the component view.
+const RELATIONAL_QUERY = /\b(who|what|which)\b.*\b(call|calls|calling|uses|using|depends|reference|references)\b|\bcall(er|ers|ed by)\b/i;
+
+//: The three calls, in the order the timing line names them.
+const SEARCH_TOOLS = [
+  { key: "components", label: "Components", path: "/api/search/components" },
+  { key: "spaces", label: "Repositories", path: "/api/search/spaces" },
+  { key: "docs", label: "Docs", path: "/api/search/docs" },
+];
+
+/** One tool call's envelope; a failed request becomes an envelope with an error. */
+async function callSearchTool(path) {
+  const res = await fetch(path, { headers: { Accept: "application/json" } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && !body.error) {
+    body.error = { message: res.statusText || `HTTP ${res.status}` };
+  }
+  return body;
+}
+
+/** The rows a tool returned: search_spaces returns a list, the others {results}. */
+function toolRows(envelope) {
+  if (!envelope || envelope.error || envelope.result == null) return [];
+  return Array.isArray(envelope.result) ? envelope.result : envelope.result.results || [];
+}
+
+function toolTiming(label, envelope) {
+  const seconds = envelope && typeof envelope.duration_s === "number"
+    ? `${envelope.duration_s.toFixed(2)} s` : "? s";
+  return envelope && envelope.error
+    ? `${label} failed in ${seconds}`
+    : `${label} ${toolRows(envelope).length} in ${seconds}`;
+}
+
+async function runSearch() {
+  const query = $("q").value.trim();
+  if (!query) return;
+
+  const q = "?q=" + encodeURIComponent(query);
+  const label = state.docLabel ? "&label=" + encodeURIComponent(state.docLabel) : "";
+  const [components, spaces, docs] = await Promise.all(SEARCH_TOOLS.map((tool) =>
+    callSearchTool(tool.path + q + (tool.key === "docs" ? label : ""))
+  ));
+  const envelopes = { components, spaces, docs };
+
+  $("q-relational").hidden = !RELATIONAL_QUERY.test(query);
+
+  const spaceRows = toolRows(spaces);
+  $("q-spaces").hidden = !spaceRows.length && !spaces.error;
+  $("q-spaces").innerHTML = `<h2>Repositories</h2>` + (spaces.error
+    ? `<p class="muted">search_spaces failed: ${esc(spaces.error.message)}</p>`
+    : table([
+        { label: "Found by", cell: (s) => engineBadge(s.match) },
+        { label: "Score", num: true, cell: (s) =>
+            s.score == null ? `<span class="muted">-</span>` : s.score },
+        { label: "Space", cell: (s) => spaceLink(s.space_id) },
+        { label: "Kind", cell: (s) => esc(s.space_kind || "") },
+        { label: "Excerpt", cell: (s) =>
+            s.excerpt ? esc(s.excerpt) : `<span class="muted">-</span>` },
+      ], spaceRows));
+
+  $("q-components").hidden = false;
+  $("q-components").innerHTML = `<h2>Components</h2>` + (components.error
+    ? `<p class="muted">search_code failed: ${esc(components.error.message)}</p>`
+    : table([
+        { label: "Found by", cell: (c) => engineBadge(c.match) },
+        { label: "Score", num: true, cell: (c) =>
+            c.score == null ? `<span class="muted">-</span>` : c.score },
+        { label: "Space", cell: (c) => spaceLink(c.space_id) },
+        { label: "Type", cell: (c) => esc(c.type) },
+        { label: "Name", cell: (c) => componentLink(c) },
+        { label: "File", cell: (c) => wikiLink(c.file_path) },
+      ], toolRows(components)));
+
+  // Semantic availability as the tools report it: search_code's coverage says
+  // whether the query was embedded at all. The boot-time summary supplies the
+  // reason when the deployment has no index configured.
+  const codeCoverage = (components.result && components.result.coverage) || {};
+  const embedded = codeCoverage.semantic_query_embedded === true;
+  const offReason = state.semantic && state.semantic.available === false
+    ? state.semantic.reason : null;
+
+  // Documentation is its own population: a chunk hit is a page span, not a
+  // component. Shown when there are hits OR a label filter is active - hiding
+  // the card while it holds the only "clear" control would trap the filter on.
+  const docRows = toolRows(docs);
+  const docSemantic = docRows.some((r) => r.match === "semantic");
+  $("q-docs").hidden = !docRows.length && !state.docLabel && !docs.error;
+  if (!$("q-docs").hidden) {
+    $("q-docs").innerHTML = `<h2>Documentation</h2>` +
+      (docs.error
+        ? `<p class="muted">search_docs failed: ${esc(docs.error.message)}</p>`
+        : ``) +
+      (state.docLabel
+        ? `<p class="sub">Filtered by label <span class="pill">${esc(state.docLabel)}</span> ` +
+          `<button class="link" data-doc-label="">clear</button>` +
+          // "No page carries it" is a corpus claim - it may only be made when
+          // the filter actually ran, i.e. when the query was embedded.
+          (docRows.length ? `` : embedded
+            ? ` - no page in scope carries it.`
+            : ` - the filter could not be evaluated: the query was not embedded` +
+              `${offReason ? " (" + esc(offReason) + ")" : ""}.`) +
+          `</p>`
+        : ``) +
+      // The fallback sentences describe search_docs' substring pass, which is
+      // skipped while a label filter is active - so they render only unfiltered.
+      (state.docLabel || !docRows.length
+        ? ``
+        : docSemantic
+          ? `<p class="sub">Ranked over page content - each excerpt is the exact ` +
+            `span the vector was computed over.</p>`
+          : embedded
+            ? `<p class="sub">Content ranking found no matches - showing title ` +
+              `and description matches.</p>`
+            : `<p class="sub">Title and description matches only - semantic is off` +
+              `${offReason ? ": " + esc(offReason) : "."}</p>`) +
+      table([
+        { label: "Found by", cell: (r) => engineBadge(r.match) },
+        { label: "Score", num: true, cell: (r) =>
+            r.score == null ? `<span class="muted">-</span>` : r.score },
+        { label: "Title", cell: (r) => {
+            // A semantic row names its page as `component_id` (its `id` is the
+            // chunk key); a substring row carries only `id`, which is the
+            // component itself. Read as the tool returns them.
+            const componentId = r.component_id || r.id;
+            // The external anchor rides *beside* the internal drill-down
+            // - replacing componentLink would trade the component pane for the
+            // wiki, and with no base configured the cell is byte-identical.
+            const link = componentLink(
+              { id: componentId, qualified_name: r.title || componentId });
+            const href = wikiHref(r.url_path);
+            return href
+              ? `${link} <a href="${esc(href)}" target="_blank" ` +
+                `rel="noopener noreferrer" title="Open in Confluence">&#8599;</a>`
+              : link;
+          } },
+        { label: "Space", cell: (r) => spaceLink(r.space_id) },
+        { label: "Breadcrumb", cell: (r) =>
+            r.breadcrumb ? esc(r.breadcrumb) : `<span class="muted">-</span>` },
+        { label: "Excerpt", cell: (r) =>
+            r.excerpt ? esc(r.excerpt) : `<span class="muted">-</span>` },
+        // Labels filter (verbatim); genre stays a plain pill - it is a
+        // different, mapped vocabulary and a different query parameter.
+        { label: "Labels", cell: (r) =>
+            ((r.labels || [])
+              .map((l) => `<button class="link" data-doc-label="${esc(l)}">` +
+                `<span class="pill">${esc(l)}</span></button>`)
+              .concat((r.genre || []).map((g) => `<span class="pill">${esc(g)}</span>`))
+              .join(" "))
+            || `<span class="muted">-</span>` },
+      ], docRows);
+  }
+
+  // Each tool's count and time, separately: the number of rows it returned and
+  // the wall-clock time of that one call, as the admin API measured it.
+  $("q-meta").textContent = SEARCH_TOOLS
+    .map((tool) => toolTiming(tool.label, envelopes[tool.key])).join(" · ");
+
+  // Why a table is missing half its answer belongs on screen, not in a console.
+  $("q-note").innerHTML = components.error ? "" : embedded
+    ? (codeCoverage.spaces_substring_only && codeCoverage.spaces_substring_only.length
+        ? `<span class="muted">${codeCoverage.spaces_substring_only.length} space(s) ` +
+          `answered by substring only.</span>`
+        : "")
+    : `<span class="muted"><b>Semantic is off</b> - the query was not embedded, so ` +
+      `every tool answered by substring. ${esc(offReason || "")}</span>`;
+}
+
+function engineBadge(engine) {
+  return `<span class="pill ${engine === "substring" ? "ok" : ""}">${esc(engine || "-")}</span>`;
+}
+
+$("q-go").addEventListener("click", () => run(runSearch, SEARCH_BUSY));
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") run(runSearch, SEARCH_BUSY);
+});
+
+// Label pills re-run the search filtered to that label; the empty
+// value (the "clear" control) resets it. Delegated, because the pills are
+// re-rendered on every search.
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-doc-label]");
+  if (!target) return;
+  // The busy-lock exists because a second search before the first returns is
+  // a duplicate corpus read - pills stay clickable while results are merely
+  // dimmed, so honour the lock here too (the q input is its canary).
+  if ($("q").disabled) return;
+  // An empty box means runSearch would no-op AFTER the state changed - a
+  // silent mutation that surprises the next search. Ignore the click instead.
+  if (!$("q").value.trim()) return;
+  state.docLabel = target.dataset.docLabel || null;
+  run(runSearch, SEARCH_BUSY);
+});
+
+// --- boot -----------------------------------------------------------------
+
+async function run(fn, options) {
+  const { label, lock } = options || {};
+  // A depth counter, not a flag: boot runs loadSpaces() and loadHyperspaces()
+  // together, and the first to finish must not clear an indicator the other still
+  // needs. The label is only cleared by whoever set it, for the same reason.
+  const controls = (lock || []).map($).filter(Boolean);
+  beginBusy(label, controls);
+  try {
+    showError(null);
+    await fn();
+  } catch (err) {
+    showError(err.message || String(err));
+  } finally {
+    endBusy(label, controls);
+  }
+}
+
+run(async () => {
+  await loadSpaces();
+  await loadHyperspaces();
+  // `?hs=` is how the opener hands its hyperspace to a solo window; ignored when
+  // it names nothing here, so a stale link still draws something.
+  const hs = new URLSearchParams(location.search).get("hs");
+  if (hs && [...$("map-hs").options].some((o) => o.value === hs)) $("map-hs").value = hs;
+  const wanted = location.hash.slice(1);
+  select(VIEWS.includes(wanted) ? wanted : "hyperspaces");
+}, { label: "Loading corpus" });
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "id": "800004",
+  "status": "current",
+  "title": "Architecture map",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 7,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-25T16:45:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"attrs\": {\"language\": \"mermaid\"}, \"content\": [{\"type\": \"text\", \"text\": \"graph LR\\n  A[pay-svc] --> B[legacy-billing]\\n\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Owner: \"}, {\"type\": \"mention\", \"attrs\": {\"id\": \"u1\", \"text\": \"@pay-svc\"}}, {\"type\": \"text\", \"text\": \" - the arrow is where the team wants to end up, not what runs today.\"}]}]}"
+    }
+  }
+}

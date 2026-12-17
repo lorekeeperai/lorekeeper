@@ -1,0 +1,22 @@
+{
+  "resource": {
+    "aws_db_instance": {
+      "json_orders": {
+        "identifier": "json-orders",
+        "storage_encrypted": true,
+        "performance_insights_enabled": true,
+        "performance_insights_kms_key_id": "alias/rds-insights-cmk"
+      }
+    },
+    "helm_release": {
+      "json_pg": {"name": "json-pg", "chart": "${path.module}/charts/postgresql"},
+      "json_templated": {"name": "json-${var.env}", "chart": "postgresql"}
+    },
+    "kubernetes_service": {
+      "json_redis": {
+        "metadata": [{"name": "json-cache"}],
+        "spec": [{"port": [{"port": 6379}]}]
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "id": "810001",
+  "status": "current",
+  "title": "Operations handover",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 8,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-28T09:00:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Handover links\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Read the \"}, {\"type\": \"text\", \"text\": \"Python standards\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/wiki/spaces/ENG/pages/655565\"}}]}, {\"type\": \"text\", \"text\": \" first. The runbook index lives at \"}, {\"type\": \"text\", \"text\": \"DevOps runbook index\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/wiki/spaces/OPS/pages/810003\"}}]}, {\"type\": \"text\", \"text\": \", the old checklist at \"}, {\"type\": \"text\", \"text\": \"Legacy deploy checklist\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/wiki/spaces/OPS/pages/810004\"}}]}, {\"type\": \"text\", \"text\": \", and the capacity plan at \"}, {\"type\": \"text\", \"text\": \"Capacity plan\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/wiki/spaces/OPS/pages/810099\"}}]}, {\"type\": \"text\", \"text\": \".\"}]}]}"
+    }
+  }
+}

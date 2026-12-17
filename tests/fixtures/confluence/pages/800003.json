@@ -1,0 +1,18 @@
+{
+  "id": "800003",
+  "status": "current",
+  "title": "Billing standards",
+  "spaceId": "491536",
+  "parentId": "491712",
+  "parentType": "page",
+  "position": 6,
+  "version": {
+    "number": 1,
+    "createdAt": "2026-08-25T08:05:00.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 2}, \"content\": [{\"type\": \"text\", \"text\": \"Ledger rules\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Money is an integer in the smallest currency unit, and a ledger entry is written once. A correction is a new entry, never an edit of the old one.\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Rounding happens at the boundary, so a report and an invoice can never disagree by a cent.\"}]}]}"
+    }
+  }
+}

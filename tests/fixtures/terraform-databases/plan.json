@@ -1,0 +1,50 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.5",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "helm_release.service_mysql[\"order\"]",
+          "mode": "managed",
+          "type": "helm_release",
+          "name": "service_mysql",
+          "index": "order",
+          "values": {"name": "ts-order", "chart": "/work/ts-infra/charts/mysql", "namespace": "default"}
+        },
+        {
+          "address": "helm_release.service_mysql[\"travel\"]",
+          "mode": "managed",
+          "type": "helm_release",
+          "name": "service_mysql",
+          "index": "travel",
+          "values": {"name": "ts-travel", "chart": "/work/ts-infra/charts/mysql", "namespace": "default"}
+        },
+        {
+          "address": "helm_release.tsdb",
+          "mode": "managed",
+          "type": "helm_release",
+          "name": "tsdb",
+          "values": {"name": "tsdb", "chart": "/work/ts-infra/charts/mysql"}
+        },
+        {
+          "address": "aws_db_instance.interpolated",
+          "mode": "managed",
+          "type": "aws_db_instance",
+          "name": "interpolated",
+          "values": {"identifier": "prod-orders"}
+        },
+        {
+          "address": "kubernetes_service.pay_mysql",
+          "mode": "managed",
+          "type": "kubernetes_service",
+          "name": "pay_mysql",
+          "values": {
+            "metadata": [{"name": "ts-prod-mysql", "namespace": "default"}],
+            "spec": [{"port": [{"port": 3306, "target_port": "3306"}]}]
+          }
+        }
+      ]
+    }
+  }
+}

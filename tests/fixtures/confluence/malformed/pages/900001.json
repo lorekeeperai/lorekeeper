@@ -1,0 +1,11 @@
+{
+  "id": "900001",
+  "status": "current",
+  "title": "Malformed - truncated ADF value",
+  "spaceId": "999000",
+  "parentId": null,
+  "parentType": null,
+  "position": 900,
+  "version": {"number": 1, "createdAt": "2026-08-27T09:00:00.000Z"},
+  "body": {"atlas_doc_format": {"value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", "}}
+}

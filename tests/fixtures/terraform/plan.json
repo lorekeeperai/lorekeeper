@@ -1,0 +1,93 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.5",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_route53_record.payments",
+          "mode": "managed",
+          "type": "aws_route53_record",
+          "name": "payments",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "values": {
+            "id": "Z123_payments.acme.internal_A",
+            "name": "payments.acme.internal",
+            "fqdn": "payments.acme.internal",
+            "records": ["10.0.1.4"]
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.shared_vpc_id",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "shared_vpc_id",
+          "values": {"name": "/prod/shared-vpc-id", "value": "vpc-0abc"}
+        },
+        {
+          "address": "data.terraform_remote_state.dns",
+          "mode": "data",
+          "type": "terraform_remote_state",
+          "name": "dns",
+          "values": {"backend": "s3", "outputs": {"zone_id": "Z123"}}
+        }
+      ],
+      "child_modules": [
+        {
+          "address": "module.vpc",
+          "resources": [
+            {
+              "address": "module.vpc.aws_vpc.main",
+              "mode": "managed",
+              "type": "aws_vpc",
+              "name": "main",
+              "values": {"id": "vpc-0123", "cidr_block": "10.0.0.0/16", "arn": "arn:aws:ec2:eu-west-1:123456789012:vpc/vpc-0123"}
+            },
+            {
+              "address": "module.vpc.aws_subnet.private[\"eu-west-1a\"]",
+              "mode": "managed",
+              "type": "aws_subnet",
+              "name": "private",
+              "index": "eu-west-1a",
+              "values": {"id": "subnet-a", "cidr_block": "10.0.0.0/24"}
+            },
+            {
+              "address": "module.vpc.aws_subnet.private[\"eu-west-1b\"]",
+              "mode": "managed",
+              "type": "aws_subnet",
+              "name": "private",
+              "index": "eu-west-1b",
+              "values": {"id": "subnet-b", "cidr_block": "10.0.1.0/24"}
+            },
+            {
+              "address": "module.vpc.aws_sqs_queue.orders",
+              "mode": "managed",
+              "type": "aws_sqs_queue",
+              "name": "orders",
+              "values": {"name": "prod-payments-orders", "url": "https://sqs.eu-west-1.amazonaws.com/123456789012/prod-payments-orders", "arn": "arn:aws:sqs:eu-west-1:123456789012:prod-payments-orders"}
+            },
+            {
+              "address": "module.vpc.data.aws_ami.al2023",
+              "mode": "data",
+              "type": "aws_ami",
+              "name": "al2023",
+              "values": {"id": "ami-0fedcba", "name": "al2023-ami-2024.09"}
+            }
+          ]
+        },
+        {
+          "address": "module.shared_vpc",
+          "resources": [
+            {
+              "address": "module.shared_vpc.aws_vpc.this",
+              "mode": "managed",
+              "type": "aws_vpc",
+              "name": "this",
+              "values": {"id": "vpc-shared"}
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

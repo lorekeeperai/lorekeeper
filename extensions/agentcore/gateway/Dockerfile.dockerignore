@@ -1,0 +1,62 @@
+# BuildKit per-Dockerfile ignore file for extensions/agentcore/gateway/Dockerfile.
+# Honoured because the image is built with `-f extensions/agentcore/gateway/Dockerfile`
+# against the repository root as context. Patterns are relative to that root; the last
+# matching rule wins, which is why the README.md re-include comes after `**/*.md`.
+
+# Version control and local tooling state
+.git
+.gitignore
+.claude
+.codex
+.remember
+.backlog
+.backup
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.idea
+.vscode
+
+# Local configuration and secrets - the Runtime is configured from environment variables
+lorekeeper.toml
+.env*
+.envrc
+.mcp.json
+*.pem
+credentials.json
+*.local.json
+config.local.yaml
+
+# Virtual environments, caches and build artefacts
+.venv
+venv
+env
+ENV
+cache
+output
+dist
+build
+*.egg-info
+**/__pycache__
+**/*.pyc
+**/*.pyo
+node_modules
+tree-sitter-*
+data
+tmp
+
+# Everything that is not the served package or the extension
+tests
+extensions/agentcore/gateway/tests
+benchmarks
+evaluation
+docs
+tasks
+requirements.txt
+LICENSE
+
+# Documents: pyproject names README.md as the readme, so it alone stays
+**/*.md
+!README.md
+**/*.pdf
+**/*.log

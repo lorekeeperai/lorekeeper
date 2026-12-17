@@ -1,0 +1,18 @@
+{
+  "id": "491712",
+  "status": "current",
+  "title": "Engineering homepage",
+  "spaceId": "491536",
+  "parentId": null,
+  "parentType": null,
+  "position": 1,
+  "version": {
+    "number": 3,
+    "createdAt": "2024-03-11T09:41:02.000Z"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "value": "{\"version\": 1, \"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"The Engineering space is the day-to-day working space for platform and product engineering. Start with the \"}, {\"type\": \"text\", \"text\": \"standards\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/wiki/spaces/ENG/pages/655565\"}}]}, {\"type\": \"text\", \"text\": \" before touching a service, and check the current \"}, {\"type\": \"text\", \"text\": \"implementation plan\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://acme.atlassian.net/wiki/spaces/ENG/pages/786433\"}}]}, {\"type\": \"text\", \"text\": \" for anything in flight.\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"External references live on \"}, {\"type\": \"text\", \"text\": \"the Atlassian community\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://community.atlassian.com/\"}}]}, {\"type\": \"text\", \"text\": \".\"}]}]}"
+    }
+  }
+}

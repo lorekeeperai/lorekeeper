@@ -1,0 +1,374 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Lorekeeper: every AWS resource the tool needs, in one stack created and updated
+  only by `lorekeeper init`. The knowledge-base bucket and its access-log bucket,
+  the S3 Vectors bucket and index, and the per-space link steps: an SQS FIFO queue grouped by
+  space_id, its dead-letter queue, and the Lambda consumer that runs one member's
+  registration check and link step from S3. MessageGroupId = space_id is the
+  per-space exclusion, so the queue needs no lock and spaces link in parallel.
+
+Parameters:
+  KnowledgeBaseBucket:
+    Type: String
+    Description: Name of the Lorekeeper knowledge-base bucket (s3_kb_bucket).
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+  VectorBucket:
+    Type: String
+    Description: Name of the S3 Vectors bucket holding the vector index (s3_vector_bucket).
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  VectorIndexName:
+    Type: String
+    Default: components
+    Description: Vector index within the vector bucket (vector_index_name).
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+  VectorDimension:
+    Type: Number
+    MinValue: 1
+    MaxValue: 4096
+    Description: >-
+      Vector width, taken from the configured embedding model's own response. Fixed
+      at index creation; a different model needs a new index.
+  WithQueue:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Whether to deploy the reconcile queue and its Lambda consumer. Without it,
+      every ingest reconciles its hyperspace in-process; with it, ingests from any
+      number of machines fan their link steps out through the queue.
+  HasCode:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Whether the Lambda deployment package is in the knowledge-base bucket yet. The
+      zip cannot be uploaded before the bucket exists, so the first install creates
+      the stack with "false", uploads, then updates with "true".
+  CodeKey:
+    Type: String
+    Default: ""
+    Description: Object key of the Lambda deployment package zip in the knowledge-base bucket.
+  LinkStepTimeoutSeconds:
+    Type: Number
+    Default: 120
+    MinValue: 60
+    MaxValue: 900
+    Description: Function timeout - the longest link step you expect to run.
+  VisibilityTimeoutSeconds:
+    Type: Number
+    Default: 720
+    MinValue: 360
+    MaxValue: 43200
+    Description: >-
+      Queue visibility timeout. Must exceed the longest link step; AWS recommends
+      six times the function timeout for SQS event sources.
+  MaxReceiveCount:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 1000
+    Description: Deliveries before a message is moved to the dead-letter queue.
+  MaxConcurrency:
+    Type: Number
+    Default: 20
+    MinValue: 2
+    MaxValue: 1000
+    Description: Upper bound on concurrent link steps across spaces (one per space at most).
+
+Conditions:
+  WithQueue: !Equals [!Ref WithQueue, "true"]
+  HasCode: !Equals [!Ref HasCode, "true"]
+  # A resource takes one condition, so the Lambda side needs the conjunction.
+  WithQueueAndCode: !And [!Condition WithQueue, !Condition HasCode]
+
+Resources:
+  # --- storage: retained on delete, adopted on create when it already exists ---
+
+  KnowledgeBaseBucketResource:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref KnowledgeBaseBucket
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      LoggingConfiguration:
+        DestinationBucketName: !Ref KnowledgeBaseAccessLogBucket
+        LogFilePrefix: kb-access/
+    # The delivery grant is in place before logging is switched on.
+    DependsOn: KnowledgeBaseAccessLogBucketPolicy
+
+  # Server access logs for the knowledge-base bucket. It logs its own access too,
+  # under self-access/, since every bucket must have a LoggingConfiguration and a
+  # separate bucket for this one's logs would need another, without end. The log
+  # records its own deliveries, but the 90-day expiry rule bounds that growth.
+  # Named from the KB bucket so init can submit the name as a literal and a
+  # retained bucket is adopted on re-create; the KB bucket name must leave room
+  # for the 5-character "-logs" suffix within S3's 63.
+  KnowledgeBaseAccessLogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${KnowledgeBaseBucket}-logs"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-access-logs
+            Status: Enabled
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+      LoggingConfiguration:
+        DestinationBucketName: !Sub "${KnowledgeBaseBucket}-logs"
+        LogFilePrefix: self-access/
+
+  KnowledgeBaseAccessLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref KnowledgeBaseAccessLogBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: S3ServerAccessLogsPolicy
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource:
+              - !Sub "${KnowledgeBaseAccessLogBucket.Arn}/kb-access/*"
+              - !Sub "${KnowledgeBaseAccessLogBucket.Arn}/self-access/*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              # From the parameter, not the bucket resources: the KB bucket
+              # depends on this policy, so naming it here would be a cycle.
+              ArnLike:
+                aws:SourceArn:
+                  - !Sub "arn:${AWS::Partition}:s3:::${KnowledgeBaseBucket}"
+                  - !Sub "arn:${AWS::Partition}:s3:::${KnowledgeBaseBucket}-logs"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt KnowledgeBaseAccessLogBucket.Arn
+              - !Sub "${KnowledgeBaseAccessLogBucket.Arn}/*"
+            Condition:
+              # A YAML boolean, not "false": cfn-guard compares it as a boolean;
+              # IAM accepts either.
+              Bool:
+                aws:SecureTransport: false
+
+  VectorBucketResource:
+    Type: AWS::S3Vectors::VectorBucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VectorBucketName: !Ref VectorBucket
+
+  VectorIndex:
+    Type: AWS::S3Vectors::Index
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VectorBucketName: !Ref VectorBucket
+      IndexName: !Ref VectorIndexName
+      DataType: float32
+      Dimension: !Ref VectorDimension
+      DistanceMetric: cosine
+    DependsOn: VectorBucketResource
+
+  # --- per-space link steps ---
+
+  LinkStepDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Condition: WithQueue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-link-steps-dlq.fifo"
+      FifoQueue: true
+      ContentBasedDeduplication: false
+      MessageRetentionPeriod: 1209600
+      # SSE-KMS with the AWS-managed key: its key policy grants use through the
+      # SQS service to every principal in this account, so same-account producers
+      # and consumers need no kms: permissions. Exclusive with SqsManagedSseEnabled.
+      KmsMasterKeyId: alias/aws/sqs
+      KmsDataKeyReusePeriodSeconds: 3600
+
+  LinkStepQueue:
+    Type: AWS::SQS::Queue
+    Condition: WithQueue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-link-steps.fifo"
+      FifoQueue: true
+      # Every message carries its own uuid dedup id: two identical events from
+      # two ingests of one sibling must both reach the member.
+      ContentBasedDeduplication: false
+      DeduplicationScope: messageGroup
+      FifoThroughputLimit: perMessageGroupId
+      VisibilityTimeout: !Ref VisibilityTimeoutSeconds
+      MessageRetentionPeriod: 345600
+      # As on the dead-letter queue: AWS-managed key, no IAM change in-account.
+      KmsMasterKeyId: alias/aws/sqs
+      KmsDataKeyReusePeriodSeconds: 3600
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt LinkStepDeadLetterQueue.Arn
+        maxReceiveCount: !Ref MaxReceiveCount
+
+  LinkStepLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: WithQueueAndCode
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-link-step"
+      RetentionInDays: 30
+
+  LinkStepRole:
+    Type: AWS::IAM::Role
+    Condition: WithQueueAndCode
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: link-step
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ConsumeLinkStepQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt LinkStepQueue.Arn
+              - Sid: ListKnowledgeBase
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt KnowledgeBaseBucketResource.Arn
+              - Sid: ReadWriteKnowledgeBase
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${KnowledgeBaseBucketResource.Arn}/*"
+              - Sid: WriteLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LinkStepLogGroup.Arn
+
+  LinkStepFunction:
+    Type: AWS::Lambda::Function
+    Condition: WithQueueAndCode
+    DependsOn: LinkStepLogGroup
+    Metadata:
+      cfn-lint:
+        config:
+          # CodeKey defaults to "" only while HasCode is "false", and this
+          # resource does not exist then (nor without the queue); `lorekeeper init` always passes a key
+          # when it sets HasCode to "true".
+          ignore_checks: [W1030]
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-link-step"
+      Description: Runs one space's registration check and link step per FIFO group.
+      Runtime: python3.14
+      Handler: lorekeeper.orchestration.lambda_handler.handler
+      Role: !GetAtt LinkStepRole.Arn
+      Code:
+        S3Bucket: !Ref KnowledgeBaseBucketResource
+        S3Key: !Ref CodeKey
+      MemorySize: 1024
+      Timeout: !Ref LinkStepTimeoutSeconds
+      Environment:
+        Variables:
+          LOREKEEPER_S3_KB_BUCKET: !Ref KnowledgeBaseBucketResource
+          LOREKEEPER_AWS_REGION: !Ref AWS::Region
+
+  LinkStepEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Condition: WithQueueAndCode
+    Properties:
+      EventSourceArn: !GetAtt LinkStepQueue.Arn
+      FunctionName: !Ref LinkStepFunction
+      # A batch spans several groups; the consumer folds each group's messages
+      # into one link step and reports the rest back as partial failures.
+      BatchSize: 10
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      ScalingConfig:
+        MaximumConcurrency: !Ref MaxConcurrency
+      Enabled: true
+
+  LinkStepPublisherPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: WithQueue
+    Properties:
+      Description: Attach to whatever runs `lorekeeper ingest` so it can queue link steps.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublishLinkSteps
+            Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !GetAtt LinkStepQueue.Arn
+
+Outputs:
+  QueueUrl:
+    Condition: WithQueue
+    Description: Written to reconcile_queue_url by `lorekeeper init`.
+    Value: !Ref LinkStepQueue
+  QueueArn:
+    Condition: WithQueue
+    Value: !GetAtt LinkStepQueue.Arn
+  DeadLetterQueueUrl:
+    Condition: WithQueue
+    Value: !Ref LinkStepDeadLetterQueue
+  FunctionArn:
+    Condition: WithQueueAndCode
+    Value: !GetAtt LinkStepFunction.Arn
+  KnowledgeBaseBucket:
+    Value: !Ref KnowledgeBaseBucketResource
+  VectorBucket:
+    Value: !Ref VectorBucket
+  PublisherPolicyArn:
+    Condition: WithQueue
+    Value: !Ref LinkStepPublisherPolicy
